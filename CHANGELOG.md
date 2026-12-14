@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.8
+
+- Restore the Dictation settings card and composer controls after a UI initialization regression in v0.1.7.
+
 ## v0.1.7
 
 - Show the microphone reported by the browser after capture starts and allow users to disable echo cancellation per browser.

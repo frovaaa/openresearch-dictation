@@ -231,13 +231,19 @@
   releaseLink.rel='noopener noreferrer';releaseLink.hidden=true;
   const updateLabel=document.createElement('label');updateLabel.className='or-handy-warm';
   updateLabel.textContent='Check for add-on updates daily';
-  const autoUpdate=document.createElement('input');autoUpdate.type='checkbox';
+  const autoUpdate=document.createElement('input');autoUpdate.type='checkbox';autoUpdate.disabled=true;
+  const installLabel=document.createElement('label');installLabel.className='or-handy-warm';
+  installLabel.textContent='Install verified updates on next start';
+  const autoInstall=document.createElement('input');autoInstall.type='checkbox';autoInstall.disabled=true;
+  const installHelp=document.createElement('span');installHelp.className='or-handy-status';
+  installHelp.id='or-handy-auto-help';autoInstall.setAttribute('aria-describedby',installHelp.id);
   const oldDailyKey='or-dictation-check-daily';
   let changingUpdates=false, dailyEnabled=false, migrated=false;
   function syncUpdatePrefs(state,force=false){
     if(changingUpdates&&!force)return;
     dailyEnabled=Boolean(state.dailyCheck);
     autoUpdate.checked=dailyEnabled;
+    autoUpdate.disabled=changingUpdates;
     autoInstall.checked=Boolean(state.autoInstall);
     autoInstall.disabled=!state.autoSupported;
     installHelp.textContent=state.autoSupported
