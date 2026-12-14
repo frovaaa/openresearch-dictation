@@ -24,7 +24,7 @@ For a direct Safari HTTPS link without a phone SSH client, see [the owner-restri
 
 ## Updates
 
-In the add-on, use **Dictation settings → Check for updates**. You can opt in to daily checks while OpenResearch is open. When a new release is available, a blue dot appears by the settings icon and the panel links to the release. Checks use GitHub’s public release API without a login or token. There is no background installer. To upgrade, stop the old launcher, extract the new ZIP into a separate folder and follow that release’s instructions. The model is stored in your user Library and can be reused. Keep the old folder if you want an easy rollback.
+In the add-on, use **Settings → Integrations → Dictation add-on → Check for updates** (or open the sliders next to the mic). You can opt in to daily checks while OpenResearch is open. When a new release is available, a blue dot appears by the settings icon and the panel links to the release. Checks use GitHub’s public release API without a login or token. There is no background installer. To upgrade, stop the old launcher, extract the new ZIP into a separate folder and follow that release’s instructions. The model is stored in your user Library and can be reused. Keep the old folder if you want an easy rollback.
 
 ## Build a release
 

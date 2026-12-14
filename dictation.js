@@ -66,6 +66,14 @@
       background:var(--background,transparent); border:1px solid var(--border,#aaa); border-radius:7px; font-size:16px; }
     @media (pointer:coarse) { .or-handy-warm select { min-height:44px; } }
     .or-handy-pref { display:grid; gap:2px; }
+    .or-handy-integration { margin-bottom:24px; }
+    .or-handy-integration-card { border:1px solid var(--border,#ddd);
+      border-radius:10px; padding:10px 16px 14px; }
+    .or-handy-integration .or-handy-setup-actions { margin-top:8px; }
+    .or-handy-integration .or-handy-action { border:1px solid var(--border,#aaa);
+      background:var(--background,transparent); min-height:32px; text-decoration:none; }
+    .or-handy-integration .or-handy-action:hover { background:var(--accent,rgba(128,128,128,.13)); }
+    @media (pointer:coarse) { .or-handy-integration .or-handy-action { min-height:44px; } }
   `;
   document.head.append(style);
   const status=document.createElement('span');status.className='or-handy-status';status.setAttribute('role','status');
@@ -178,10 +186,13 @@
   const updateTimer=setInterval(checkIfDue,60*60*1000);
   window.addEventListener('pagehide',()=>clearInterval(updateTimer),{once:true});
   window.addEventListener('pageshow',e=>{if(e.persisted)checkIfDue();});
-  gear.addEventListener('click',async()=>{
+  gear.addEventListener('click',()=>{
     if(pending)return;
     if(wrap.dataset.mode==='settings'){panel('hidden');return;}
     title.textContent='Dictation settings';status.textContent='';panel('settings');
+    void refreshPrefs();
+  });
+  async function refreshPrefs(){
     warmToggle.disabled=true;warmHelp.textContent='Checking the Mac…';
     timingHelp.hidden=!lastTiming;
     if(lastTiming){
@@ -197,7 +208,7 @@
       warmHelp.textContent=warmAvailable ? warmHint() :
         'Warm mode is not installed on this Mac. Regular dictation is unchanged.';
     }catch(e){warmHelp.textContent=e.message;}
-  });
+  }
   warmToggle.addEventListener('change',async()=>{
     warmMode=warmToggle.value;
     try{localStorage.setItem(warmKey,warmMode);}catch{}
@@ -367,7 +378,32 @@
     panel('review');title.textContent='Transcript';transcript.value=text;transcript.hidden=false;insert.hidden=false;
     status.textContent='Could not insert automatically.';
   }
+  const integrationsCard=document.createElement('section');
+  integrationsCard.className='or-handy-integration settings-stack-section';
+  const integrationsTitle=document.createElement('h2');integrationsTitle.textContent='Dictation add-on';
+  const integrationsDesc=document.createElement('p');
+  integrationsDesc.className='or-handy-status';
+  integrationsDesc.textContent='Local speech-to-text for the browser. These settings are separate from OpenResearch app updates.';
+  const integrationsBody=document.createElement('div');integrationsBody.className='or-handy-integration-card';
+  integrationsCard.append(integrationsTitle,integrationsDesc,integrationsBody);
+
+  function mountIntegration(){
+    const stack=/^\/projects\/[^/]+\/settings\/integrations\/?$/.test(location.pathname)
+      ? document.querySelector('.settings-view .settings-stack') : null;
+    if(stack){
+      if(integrationsCard.parentElement!==stack){
+        integrationsBody.append(prefs);prefs.hidden=false;
+        stack.prepend(integrationsCard);
+        void refreshPrefs();
+      }
+    }else if(prefs.parentElement===integrationsBody){
+      integrationsCard.remove();
+      wrap.insertBefore(prefs,transcript);
+      prefs.hidden=wrap.dataset.mode!=='settings';
+    }
+  }
   function mount(){
+    mountIntegration();
     if(button.isConnected && gear.isConnected && wrap.isConnected)return;
     const el=composer();
     if(!el)return;

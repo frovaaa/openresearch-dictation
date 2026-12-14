@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.2
+
+- Add dictation controls and the add-on update checker to Settings → Integrations. The sliders next to the chat mic remain available.
+
 ## v0.1.1
 
 - Use the custom navy OpenResearch icon in browser tabs as well as on iPhone Home Screen shortcuts.
