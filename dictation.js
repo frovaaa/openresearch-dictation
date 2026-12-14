@@ -74,6 +74,10 @@
     .or-handy-version { display:inline-block; vertical-align:middle; margin-inline-start:8px;
       border:1px solid var(--border,#ddd); border-radius:999px; padding:0 7px;
       color:var(--subtext,#737373); line-height:18px; font-size:11px; font-weight:500; }
+    .or-handy-updates { border-top:1px solid var(--border,#ddd); margin-top:12px; padding-top:12px; }
+    .settings-view .or-handy-updates > h3 { margin:0 0 4px; font-size:14px; line-height:20px; font-weight:600; }
+    .or-handy-updates .or-handy-warm { min-height:36px; }
+    @media (pointer:coarse) { .or-handy-updates .or-handy-warm { min-height:44px; } }
     .or-handy-integration-card { border:1px solid var(--border,#ddd);
       border-radius:10px; padding:10px 16px 14px; }
     .or-handy-integration .or-handy-setup-actions { margin-top:8px; }
@@ -138,6 +142,47 @@
     const text=(state.modelLabel||'Parakeet TDT 0.6B v3')+' · '+(!state.ready?'Setup needed':labels[state.modelState]||'Ready');
     if(modelInfo.textContent!==text)modelInfo.textContent=text;
   }
+  const microphoneKey='or-dictation-microphone';
+  let microphone='', microphoneRefresh=0;
+  try{microphone=localStorage.getItem(microphoneKey)||'';}catch{}
+  const microphoneLabel=document.createElement('label');microphoneLabel.className='or-handy-warm';
+  microphoneLabel.textContent='Microphone';
+  const microphoneSelect=document.createElement('select');
+  const microphoneHelp=document.createElement('span');microphoneHelp.className='or-handy-status';
+  microphoneHelp.id='or-handy-microphone-help';
+  microphoneSelect.setAttribute('aria-describedby',microphoneHelp.id);
+  const option=(name,id)=>{const el=document.createElement('option');el.textContent=name;el.value=id;return el;};
+  microphoneLabel.append(microphoneSelect);prefs.append(microphoneLabel,microphoneHelp);
+  async function refreshMicrophones(){
+    const generation=++microphoneRefresh;
+    let inputs=[];
+    try {
+      inputs=(await navigator.mediaDevices.enumerateDevices())
+        .filter(d=>d.kind==='audioinput'&&d.deviceId&&d.deviceId!=='default'&&d.deviceId!=='communications');
+    }catch{}
+    if(generation!==microphoneRefresh)return;
+    microphoneSelect.replaceChildren(option('System default',''));
+    const found=new Set();
+    for(const d of inputs){
+      if(found.has(d.deviceId))continue;
+      found.add(d.deviceId);microphoneSelect.append(option(d.label||'Microphone '+found.size,d.deviceId));
+    }
+    if(microphone&&!found.has(microphone))microphoneSelect.append(option('Selected microphone (unavailable)',microphone));
+    microphoneSelect.value=microphone;
+    microphoneHelp.textContent=microphone&&!found.has(microphone)
+      ? 'Reconnect the selected microphone or choose System default before recording.'
+      : !navigator.mediaDevices?.enumerateDevices
+      ? 'This browser does not expose microphone choices.'
+      : !inputs.some(d=>d.label)
+      ? 'After you allow microphone access during a dictation, return here to see available device names.'
+      : 'Uses a microphone on this device. This choice is saved in this browser.';
+  }
+  microphoneSelect.addEventListener('change',()=>{
+    microphone=microphoneSelect.value;
+    try{localStorage.setItem(microphoneKey,microphone);}catch{}
+    void refreshMicrophones();
+  });
+  navigator.mediaDevices?.addEventListener?.('devicechange',()=>{if(prefs.isConnected)void refreshMicrophones();});
   const warmLabel=document.createElement('label');warmLabel.className='or-handy-warm';warmLabel.textContent='Keep model warm';
   const warmToggle=document.createElement('select');
   for(const [value,label] of [['off','Off'],['idle','2 minutes'],['always','Until turned off']]){
@@ -161,7 +206,7 @@
   const releaseLink=document.createElement('a');releaseLink.className='or-handy-action';releaseLink.target='_blank';
   releaseLink.rel='noopener noreferrer';releaseLink.hidden=true;
   const updateLabel=document.createElement('label');updateLabel.className='or-handy-warm';
-  updateLabel.textContent='Check daily when OpenResearch is open';
+  updateLabel.textContent='Check for add-on updates daily';
   const autoUpdate=document.createElement('input');autoUpdate.type='checkbox';
   const autoKey='or-dictation-check-daily', checkedKey='or-dictation-last-check';
   try{autoUpdate.checked=localStorage.getItem(autoKey)==='1';}catch{}
@@ -172,7 +217,12 @@
   installHelp.id='or-handy-auto-help';autoInstall.setAttribute('aria-describedby',installHelp.id);
   installLabel.append(autoInstall);
   updateLabel.append(autoUpdate);
-  updateRow.append(updateButton,releaseLink);prefs.append(updateLabel,installLabel,installHelp,updateRow,updateStatus);
+  const updates=document.createElement('section');updates.className='or-handy-updates';updates.setAttribute('aria-labelledby','or-handy-updates-title');
+  const updatesTitle=document.createElement('h3');updatesTitle.id='or-handy-updates-title';updatesTitle.textContent='Updates';
+  const updatesHelp=document.createElement('div');updatesHelp.className='or-handy-status';
+  updatesHelp.textContent='Checks GitHub only while this browser page is open.';
+  updateRow.append(updateButton,releaseLink);
+  updates.append(updatesTitle,updatesHelp,updateLabel,installLabel,installHelp,updateRow,updateStatus);prefs.append(updates);
   autoInstall.addEventListener('change',async()=>{
     autoInstall.disabled=true;
     try{
@@ -237,6 +287,7 @@
   window.addEventListener('pagehide',()=>clearInterval(updateTimer),{once:true});
   window.addEventListener('pageshow',e=>{if(e.persisted)checkIfDue();});
   async function refreshPrefs(){
+    void refreshMicrophones();
     warmToggle.disabled=true;warmHelp.textContent='Checking the Mac…';
     timingHelp.hidden=!lastTiming;
     if(lastTiming){
@@ -497,7 +548,7 @@
     if(!target){pending=false;status.textContent='Open an OpenResearch prompt first.';return;}
     panel('hidden');
     try{
-      stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});
+      stream=await navigator.mediaDevices.getUserMedia({audio:microphone?{deviceId:{exact:microphone}}:true,video:false});
       const mime=['audio/mp4','audio/webm;codecs=opus','audio/webm'].find(m=>MediaRecorder.isTypeSupported(m));
       recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);chunks=[];
       recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
@@ -522,7 +573,7 @@
       status.textContent='Recording';clock.textContent='0:00';
       pulseTimer=setInterval(()=>{const sec=Math.floor((Date.now()-started)/1000);
         clock.textContent=Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');},1000);
-    }catch(e){release();pending=false;close.disabled=false;setState('idle');panel('notice');status.textContent=e.name==='NotAllowedError'?'Allow the microphone for this page in Safari.':'Could not start the microphone.';}
+    }catch(e){release();pending=false;close.disabled=false;setState('idle');panel('notice');status.textContent=e.name==='NotAllowedError'?'Allow microphone access for this page in your browser.':microphone&&['NotFoundError','OverconstrainedError','NotReadableError'].includes(e.name)?'The selected microphone is unavailable. Reconnect it or choose another under Settings → Integrations → Dictation add-on.':'Could not start the microphone.';}
   });
   insert.addEventListener('click',()=>{
     if(!target?.isConnected||thread!==location.pathname){status.textContent='Prompt changed. Copy the text instead.';return;}

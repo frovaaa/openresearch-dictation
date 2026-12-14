@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.5
+
+- The optional login supervisor waits for OpenResearch and restarts the add-on if it stops.
+- Select a microphone per browser, without recording from settings.
+- Group automatic-check and installation options in a distinct Updates section.
+
 ## v0.1.4
 
 - Put the installed version next to the Dictation add-on title and match the native Integrations heading and description spacing.

@@ -20,7 +20,7 @@ const [out,label,node,entry,logs]=process.argv.slice(2);
 const xml=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 fs.writeFileSync(out,'<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>'+
  '<key>Label</key><string>'+label+'</string><key>ProgramArguments</key><array><string>'+xml(node)+'</string><string>'+xml(entry)+'</string></array>'+
- '<key>RunAtLoad</key><true/><key>StandardOutPath</key><string>'+xml(logs+'/startup.log')+'</string>'+
+ '<key>RunAtLoad</key><true/><key>EnvironmentVariables</key><dict><key>OR_FOLLOW_OPENRESEARCH</key><string>1</string></dict><key>StandardOutPath</key><string>'+xml(logs+'/startup.log')+'</string>'+
  '<key>StandardErrorPath</key><string>'+xml(logs+'/startup-error.log')+'</string></dict></plist>\n',{flag:'wx',mode:0o600});
 JS
 if ! launchctl bootstrap "$domain" "$plist"; then
@@ -28,4 +28,4 @@ if ! launchctl bootstrap "$domain" "$plist"; then
   echo 'macOS did not enable the login item. Start Dictation.command still works.'
   exit 1
 fi
-echo 'Dictation will now start at login without opening a browser or recording. Start OpenResearch separately.'
+echo 'Dictation will now start when OpenResearch is available after login. It will not open a browser or start recording.'
