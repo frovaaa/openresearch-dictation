@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Dictation composer smoke test</title>
+<section class="chat-pane" id="main"><header>Main</header><div class="composer-input"><textarea>Main draft</textarea><button class="composer-attach">Attach files</button></div></section>
+<section class="chat-pane" id="side" data-side-chat><header><span title="Side A">Side A</span></header><div class="composer-input"><textarea>Before after</textarea><button class="composer-attach">Attach files</button></div></section>
+<textarea id="unrelated" placeholder="Research notes"></textarea>
+<pre id="result">Running…</pre>
+<script>
+let micRequests=0, requests=0;
+Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>{
+  micRequests++;
+  const track={getSettings:()=>({}),stop(){}};
+  return {getAudioTracks:()=>[track],getTracks:()=>[track]};
+}}});
+window.MediaRecorder=class{
+  static isTypeSupported(){return true;}
+  start(){this.state='recording';}
+  stop(){this.state='inactive';this.ondataavailable?.({data:new Blob(['fixture'])});this.onstop?.();}
+};
+window.fetch=async url=>{
+  if(url==='/__handy/transcribe')requests++;
+  return new Response(JSON.stringify(url==='/__handy/transcribe'?{text:'test words'}:{ready:true,prefsInitialized:true,modes:[]}));
+};
+</script>
+<script src="/dictation.js"></script>
+<script>
+(async()=>{
+  const assert=(condition,msg)=>{if(!condition)throw Error(msg);};
+  const wait=async predicate=>{for(let i=0;i<90;i++){if(predicate())return;await new Promise(r=>setTimeout(r,20));}throw Error('Timed out waiting for composer flow');};
+  const main=document.querySelector('#main textarea'), side=document.querySelector('#side textarea');
+  const mic=where=>document.querySelector(where+' .or-handy-trigger');
+  await wait(()=>mic('#main')&&mic('#side'));
+  assert(document.querySelectorAll('.or-handy-trigger').length===2,'Expected only main and side mic');
+  const begin=async()=>{await wait(()=>!mic('#side').disabled);mic('#side').click();await wait(()=>document.querySelector('#side .or-handy-panel[data-mode=recording]'));};
+  // Write into the side draft with a saved caret, not the focused main prompt.
+  side.focus();side.setSelectionRange(6,6);side.dispatchEvent(new Event('input',{bubbles:true}));
+  await new Promise(r=>setTimeout(r,0));
+  await begin();
+  assert(mic('#main').disabled,'Second mic should be blocked during recording');
+  document.querySelector('button.or-handy-finish').click();
+  await wait(()=>side.value==='Before test words after');
+  assert(main.value==='Main draft','Main draft changed unexpectedly');
+  // Closing the side chat mid-recording must not send text into main.
+  await begin();
+  document.querySelector('#side').remove();
+  await wait(()=>document.querySelector('#main .or-handy-panel[data-mode=recording]'));
+  document.querySelector('button.or-handy-finish').click();
+  await wait(()=>document.querySelector('#main .or-handy-panel[data-mode=review]'));
+  assert(main.value==='Main draft','Text went into main after removing side');
+  assert(requests===2&&micRequests===2,'Unexpected number of audio requests');
+  document.querySelector('#result').textContent='PASS: two controls, side-caret insertion, main draft isolation, safe fallback when side chat closes';
+})().catch(e=>document.querySelector('#result').textContent='FAIL: '+e.message);
+</script>

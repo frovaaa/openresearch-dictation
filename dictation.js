@@ -1,6 +1,8 @@
 (() => {
   const token='__PREVIEW_TOKEN__';
-  let recorder, stream, timer, chunks=[], target, thread, pending=false, hostSetup=null, pulseTimer, started=0, savedCaret=null, recordingCaret=null;
+  let recorder, stream, timer, chunks=[], target, thread, pending=false, hostSetup=null, pulseTimer, started=0, recordingCaret=null, panelAnchor=null, targetChanged=false;
+  const controls=new Map(), savedCarets=new WeakMap();
+  let micState='idle';
   const warmKey='or-handy-warm';
   let warmMode='off', lastTiming=null;
   try{
@@ -8,7 +10,7 @@
     if(stored==='1'||stored==='idle')warmMode='idle';
     if(stored==='always')warmMode='always';
   }catch{}
-  const query='[contenteditable="true"][role="textbox"], textarea';
+  const query='[contenteditable="true"][role="textbox"]:not([aria-readonly="true"]), textarea:not(:disabled):not([readonly])';
   const style=document.createElement('style');
   style.textContent=`
     button[aria-label="OpenResearch"][aria-haspopup="dialog"] > span:first-child:has(> svg[viewBox="0 0 100 100"]) {
@@ -92,21 +94,27 @@
   `;
   document.head.append(style);
   const status=document.createElement('span');status.className='or-handy-status';status.setAttribute('role','status');
-  const button=document.createElement('button');button.type='button';
   const icons={
     idle:'<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/>',
     recording:'<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/>',
     working:'<path d="M21 12a9 9 0 1 1-9-9"/>'
   };
-  function setState(state){
-    const label={idle:'Start Handy dictation',recording:'Stop recording and transcribe',working:'Transcribing with Handy'}[state];
-    button.dataset.state=state;button.title=label;button.setAttribute('aria-label',label);
-    button.disabled=state!=='idle';
-    if(state==='recording')button.setAttribute('aria-hidden','true');else button.removeAttribute('aria-hidden');
-    button.innerHTML='<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+icons[state]+'</svg>';
+  function updateMicButton(button,state,active){
+    const label={idle:'Start Handy dictation',recording:'Recording with Handy',working:'Transcribing with Handy'}[state];
+    if(button.dataset.state!==state){
+      button.dataset.state=state;button.title=label;button.setAttribute('aria-label',label);
+      button.innerHTML='<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+icons[state]+'</svg>';
+    }
+    button.disabled=micState!=='idle';
+    if(active&&state==='recording')button.setAttribute('aria-hidden','true');else button.removeAttribute('aria-hidden');
   }
-  setState('idle');
-  button.className='or-handy-trigger';
+  function setState(state){
+    micState=state;
+    for(const {button,input} of controls.values()){
+      const active=input===panelAnchor;
+      updateMicButton(button,active?state:'idle',active);
+    }
+  }
   const wrap=document.createElement('div');wrap.className='or-handy-panel';wrap.hidden=true;
   const head=document.createElement('div');head.className='or-handy-head';
   const title=document.createElement('span');title.textContent='Handy dictation';
@@ -428,9 +436,25 @@
   });
   void checkHost().catch(()=>{});
   close.addEventListener('click',()=>{if(!pending){panel('hidden');transcript.value='';}});
-  function composer(){
-    const candidates=[...document.querySelectorAll(query)].filter(e=>e!==transcript&&e.getClientRects().length);
-    return candidates.find(e=>/ask|follow.up|message|research/i.test([e.getAttribute('aria-label'),e.getAttribute('data-placeholder'),e.getAttribute('placeholder')].join(' ')))||candidates.at(-1);
+  function composers(){
+    // Main and side chats are both chat panes. Ignore unrelated text boxes
+    // (settings, search, message edits, forms and the transcript review box).
+    return [...document.querySelectorAll('.chat-pane .composer-input')].flatMap(input=>{
+      const attach=input.querySelector('button.composer-attach,button[aria-label="Attach files"]');
+      const el=input.querySelector(query);
+      return attach&&el&&el.getClientRects().length&&!el.closest('[inert],[hidden],[aria-hidden="true"]')
+        ? [{input,attach,el}] : [];
+    });
+  }
+  function contextOf(el){
+    const heading=el.closest('.chat-pane')?.firstElementChild;
+    const titles=[...(heading?.querySelectorAll('[title]')||[])].map(n=>n.getAttribute('title'));
+    return {url:location.href, heading, title:JSON.stringify(titles)};
+  }
+  function sameTarget(){
+    if(!target?.isConnected||!thread||targetChanged||!composers().some(c=>c.el===target))return false;
+    const now=contextOf(target);
+    return now.url===thread.url&&now.heading===thread.heading&&now.title===thread.title;
   }
   const linesOf = el => el.matches('.cm-content')
     ? [...el.children].filter(child=>child.classList.contains('cm-line')) : [el];
@@ -472,18 +496,28 @@
       return {el,text,offset:Math.min(offset,text.length)};
     }catch{return null;}
   }
-  function noteCaret(){
-    const el=composer();
+  function noteCaret(el){
     if(!el)return;
     const c=currentCaret(el);
     if(c){
-      savedCaret=c;
-      if(pending&&el===target&&location.pathname===thread)recordingCaret=c;
+      savedCarets.set(el,c);
+      if(pending&&el===target&&sameTarget())recordingCaret=c;
     }
   }
-  document.addEventListener('selectionchange',noteCaret);
-  document.addEventListener('input',noteCaret);
-  button.addEventListener('pointerdown',noteCaret);
+  function noteFocusedCaret(){
+    const focused=document.activeElement;
+    if(focused&&controls.has(focused))noteCaret(focused);
+  }
+  document.addEventListener('selectionchange',noteFocusedCaret);
+  document.addEventListener('input',noteFocusedCaret);
+  // Side chat tabs can change without a full page navigation. When someone
+  // clicks outside the target while recording, never guess where to insert.
+  document.addEventListener('pointerdown',event=>{
+    if(!pending||!target?.closest('[data-side-chat]'))return;
+    const node=event.target;
+    if(node instanceof Element && !target.contains(node) && !wrap.contains(node) &&
+       !controls.get(target)?.button.contains(node))targetChanged=true;
+  },true);
   function restoreCaret(el,offset){
     el.focus({preventScroll:true});
     if(el instanceof HTMLTextAreaElement){el.setSelectionRange(offset,offset);return true;}
@@ -504,9 +538,9 @@
     return false;
   }
   function insertDraft(text) {
-    if(!target?.isConnected || thread!==location.pathname || target!==composer()) return false;
+    if(!sameTarget())return false;
     const before=readDraft(target);
-    const caret=recordingCaret || savedCaret;
+    const caret=recordingCaret || savedCarets.get(target);
     if(caret?.el===target && caret.text!==before)return false;
     const offset=caret?.el===target?caret.offset:before.length;
     const left=before.slice(0,offset), right=before.slice(offset);
@@ -559,24 +593,31 @@
   window.addEventListener('pagehide',()=>clearInterval(statusTimer),{once:true});
   function mount(){
     mountIntegration();mountUpdateBadge();
-    if(button.isConnected && wrap.isConnected)return;
-    const el=composer();
-    if(!el)return;
-    const input=el.closest('.composer-input');
-    const attach=(input||document).querySelector('button.composer-attach,button[aria-label="Attach files"]');
-    if(input && attach){
-      button.className=[...attach.classList].filter(c=>c!=='composer-attach').join(' ')+' or-handy-trigger';
+    const visible=composers();
+    const editors=new Set(visible.map(c=>c.el));
+    for(const [el,{button}] of controls)if(!editors.has(el)){button.remove();controls.delete(el);}
+    for(const {input,attach,el} of visible){
+      let control=controls.get(el);
+      if(!control){
+        const button=document.createElement('button');button.type='button';
+        button.className=[...attach.classList].filter(c=>c!=='composer-attach').join(' ')+' or-handy-trigger';
+        button.addEventListener('pointerdown',()=>noteCaret(el));
+        button.addEventListener('click',()=>void startDictation(el,input));
+        control={button,input};controls.set(el,control);
+        updateMicButton(button,input===panelAnchor?micState:'idle',input===panelAnchor);
+      }
       const anchor=attach.parentElement.tagName==='SPAN'?attach.parentElement:attach;
-      if(!button.isConnected) anchor.after(button);
-      if(!wrap.isConnected) input.after(wrap);
-    } else if (!button.isConnected) el.parentElement.after(button,wrap);
+      if(anchor.nextElementSibling!==control.button)anchor.after(control.button);
+    }
+    if(!wrap.hidden&&!wrap.isConnected&&visible[0])visible[0].input.after(wrap);
   }
-  new MutationObserver(mount).observe(document.body,{subtree:true,childList:true});
+  new MutationObserver(mount).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['inert','hidden','aria-hidden','aria-readonly','disabled','contenteditable']});
   mount();
   function release(){clearTimeout(timer);clearInterval(pulseTimer);stream?.getTracks().forEach(t=>t.stop());stream=null;}
   window.addEventListener('pagehide',()=>{if(recorder?.state==='recording'){recorder.onstop=null;recorder.stop();}release();});
-  button.addEventListener('click',async()=>{
-    if(pending)return;
+  async function startDictation(el,input){
+    if(pending||!controls.has(el))return;
+    panelAnchor=input;input.after(wrap);
     panel('notice');
     if(!hostSetup){
       pending=true;status.textContent='Checking the Mac…';
@@ -590,9 +631,9 @@
     if(!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder==='undefined'){
       status.textContent='Microphone unavailable in this browser. Try Safari.';return;
     }
-    target=composer();thread=location.pathname;
+    target=el;thread=contextOf(target);targetChanged=false;
     const liveCaret=target?currentCaret(target):null;
-    recordingCaret=liveCaret||(savedCaret?.el===target?savedCaret:null);
+    recordingCaret=liveCaret||savedCarets.get(target)||null;
     pending=true;insert.hidden=true;transcript.hidden=true;status.textContent='';
     if(!target){pending=false;status.textContent='Open an OpenResearch prompt first.';return;}
     panel('hidden');
@@ -636,9 +677,9 @@
       pulseTimer=setInterval(()=>{const sec=Math.floor((Date.now()-started)/1000);
         clock.textContent=Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');},1000);
     }catch(e){release();pending=false;close.disabled=false;setState('idle');panel('notice');status.textContent=e.name==='NotAllowedError'?'Allow microphone access for this page in your browser.':microphone&&['NotFoundError','OverconstrainedError','NotReadableError'].includes(e.name)?'The selected microphone is unavailable. Reconnect it or choose another under Settings → Integrations → Dictation add-on.':'Could not start the microphone.';}
-  });
+  }
   insert.addEventListener('click',()=>{
-    if(!target?.isConnected||thread!==location.pathname){status.textContent='Prompt changed. Copy the text instead.';return;}
+    if(!sameTarget()){status.textContent='Prompt changed. Copy the text instead.';return;}
     const text=transcript.value.trim();if(!text)return;
     const moved=target?currentCaret(target):null; if(moved)recordingCaret=moved;
     if(!insertDraft(text)){status.textContent='Copy the text instead.';return;}
