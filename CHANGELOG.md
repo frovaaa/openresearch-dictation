@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.12
+
+- On iPhone, tap Side chat to reopen a saved side chat; use the plus button in the picker to start a new one.
+- Keep usage and reset times visible above the sidebar in portrait.
+- Let the launcher pause dictation when OpenResearch closes and resume when it reopens.
+- Use the optional `--tailscale` launcher flag to share one private add-on instance and HTTPS link across Mac and iPhone.
+- Existing installs need to use the new launcher once to get the lifecycle and Tailscale changes.
+
 ## v0.1.11
 
 - Discover updates through the public GitHub Releases page when the GitHub API is blocked or rate limited. Downloads still require a valid signature and checksum.
