@@ -312,7 +312,9 @@
       if(result.skipped)return;
       if(result.unavailable){
         if(manual){
-          updateStatus.textContent='Installed '+result.version+'. GitHub did not return release information.';
+          const checks=[result.apiStatus&&'API '+result.apiStatus,result.webStatus&&'release page '+result.webStatus].filter(Boolean);
+          updateStatus.textContent='Installed '+result.version+'. Could not check GitHub'
+            +(checks.length?' ('+checks.join(', ')+').':'. Open the release page to check manually.');
           releaseLink.textContent='Open releases';releaseLink.href=result.releases;releaseLink.hidden=false;
         }
       }else if(result.update){
