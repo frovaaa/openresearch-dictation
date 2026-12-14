@@ -29,3 +29,7 @@ tailscale serve status
 Check that it says **tailnet only**, then open the HTTPS address it prints in Safari on your phone. If asked, allow the browser mic for that site. If you add it to your Home Screen, the add-on supplies its icon. The Mac and OpenResearch must stay running. To remove just this route, run `tailscale serve --https=8444 off` and stop the add-on with Ctrl+C.
 
 See [Tailscale’s Serve documentation](https://tailscale.com/docs/features/tailscale-serve) for prerequisites, access controls, and identity headers. Never ignore invalid Host/Origin errors or remove the owner check to make a remote route work.
+
+## Use one launcher and one address
+
+Once the private Serve route and owner configuration are in place, stop any older add-on launchers and run `bash "Start Dictation.command" --tailscale`. Use the HTTPS address printed in Terminal on both the Mac and iPhone. Only one add-on runs, with one model worker and one installed update state. Leave Terminal open; Ctrl+C stops the add-on for both devices. Omit `--tailscale` if you want to run locally without Tailscale.
