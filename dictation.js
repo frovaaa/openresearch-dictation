@@ -11,6 +11,10 @@
   const query='[contenteditable="true"][role="textbox"], textarea';
   const style=document.createElement('style');
   style.textContent=`
+    button[aria-label="OpenResearch"][aria-haspopup="dialog"] > span:first-child:has(> svg[viewBox="0 0 100 100"]) {
+      background: center / contain no-repeat url('/openresearch-favicon-v1.png'); border-radius:3px; }
+    button[aria-label="OpenResearch"][aria-haspopup="dialog"] > span:first-child > svg[viewBox="0 0 100 100"] {
+      visibility:hidden; }
     .or-handy-trigger.or-handy-trigger { display:inline-flex; align-items:center; justify-content:center;
       position:relative; padding:0; flex:0 0 32px; width:32px; height:32px; color:var(--subtext,#777);
       border:0; border-radius:8px; background:transparent; touch-action:manipulation; }

@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.6
+
+- Use the navy triangle on the browser sidebar’s OpenResearch menu, without changing the installed desktop app.
+
 ## v0.1.5
 
 - The optional login supervisor waits for OpenResearch and restarts the add-on if it stops.
