@@ -5,7 +5,7 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:/opt/local/bin:$PATH"
 case "${1-}" in
   --help|-h)
     echo 'Usage: bash "Start Dictation.command" [--no-open]'
-    echo 'Keep OpenResearch running on 127.0.0.1:4792. Close Terminal or press Ctrl+C to stop the add-on.'
+    echo 'Dictation waits for OpenResearch when it closes and resumes when it reopens. Close Terminal or press Ctrl+C to stop the watcher.'
     exit 0 ;;
   --no-open|'') ;;
   *) echo "Unknown flag. Use --help." >&2; exit 2 ;;
@@ -20,6 +20,7 @@ fi
 if ! /usr/bin/curl --noproxy '*' --fail --silent --max-time 3 -o /dev/null http://127.0.0.1:4792/; then
   echo "Open the OpenResearch Mac app and leave it running, then retry." >&2; exit 1
 fi
+export OR_FOLLOW_OPENRESEARCH="${OR_FOLLOW_OPENRESEARCH:-1}"
 export OR_PREVIEW_PORT="${OR_PREVIEW_PORT:-4793}"
 node supervise.mjs &
 pid=$!

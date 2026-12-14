@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { fork } from 'node:child_process';
 import { autoEnabled,pendingUpdate,unpackUpdate } from './signed-update.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { waitForOpenResearch } from './follow-openresearch.mjs';
+import { waitForOpenResearch,waitForOpenResearchOutage } from './follow-openresearch.mjs';
 import { compareVersions,version as baseVersion } from './release-check.mjs';
 
 const base=fileURLToPath(new URL('.',import.meta.url));
@@ -44,6 +44,16 @@ function tryStart(location){
       }
     });
   });
+  if(follow){
+    const monitor=new AbortController();
+    void exited.then(()=>monitor.abort());
+    void ready.then(async ok=>{
+      if(ok && await waitForOpenResearchOutage({signal:monitor.signal}) && !dead && !stopping && !restartVersion){
+        console.log('OpenResearch is unavailable. Stopping dictation until it reopens.');
+        child.kill('SIGTERM');
+      }
+    }).catch(()=>console.error('Could not monitor the OpenResearch backend.'));
+  }
   return {ready,exited};
 }
 async function runOnce(){

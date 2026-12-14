@@ -13,6 +13,11 @@
   const query='[contenteditable="true"][role="textbox"]:not([aria-readonly="true"]), textarea:not(:disabled):not([readonly])';
   const style=document.createElement('style');
   style.textContent=`
+    /* Upstream v0.2.32 positions this portaled popup at z-50, below the mobile rail (z-80).
+       Boost the usage popup, not the entire portal or desktop overlay stack. */
+    body:has(.mobile-rail-dialog[data-open]) .z-50[data-side][role="presentation"]:has(> [role="dialog"].w-80.shadow-menu[aria-label]) { z-index:90; }
+    .workspace-mobile-nav .workspace-side-chats[data-or-side-picker] > button:nth-child(2) { display:none; }
+    .workspace-mobile-nav .workspace-side-chats [data-side-chat-result] { min-height:44px; touch-action:manipulation; }
     button[aria-label="OpenResearch"][aria-haspopup="dialog"] > span:first-child:has(> svg[viewBox="0 0 100 100"]) {
       background: center / contain no-repeat url('/openresearch-favicon-v1.png'); border-radius:3px; }
     button[aria-label="OpenResearch"][aria-haspopup="dialog"] > span:first-child > svg[viewBox="0 0 100 100"] {
@@ -93,6 +98,43 @@
     @media (pointer:coarse) { .or-handy-integration .or-handy-action { min-height:44px; } }
   `;
   document.head.append(style);
+  // Reuse OpenResearch's existing picker and session-selection handlers.
+  // Its tiny mobile dropdown is beside a much larger button that otherwise starts a new chat.
+  function sideChatPickers(){
+    for(const group of document.querySelectorAll('.workspace-mobile-nav .workspace-side-chats')){
+      const [main,picker]=group.children;
+      if(!main?.matches('button')||!picker?.matches('button[aria-haspopup="dialog"][aria-expanded]')){
+        if(group.hasAttribute('data-or-side-picker')){
+          group.removeAttribute('data-or-side-picker');
+          main?.removeAttribute('aria-haspopup');main?.removeAttribute('aria-expanded');
+        }
+        continue;
+      }
+      group.setAttribute('data-or-side-picker','');
+      main.setAttribute('aria-haspopup','dialog');
+      const expanded=picker.getAttribute('aria-expanded');
+      if(main.getAttribute('aria-expanded')!==expanded)main.setAttribute('aria-expanded',expanded);
+    }
+  }
+  const mobilePickerGroup='.workspace-mobile-nav .workspace-side-chats[data-or-side-picker]';
+  document.addEventListener('click',e=>{
+    const group=e.target instanceof Element&&e.target.closest(mobilePickerGroup);
+    if(!group||!group.firstElementChild.contains(e.target))return;
+    const picker=group.children[1];
+    if(!picker?.matches('button[aria-haspopup="dialog"]'))return;
+    e.preventDefault();e.stopPropagation();
+    if(picker.getAttribute('aria-expanded')!=='true')picker.click();
+  },true);
+  document.addEventListener('mousedown',e=>{
+    // Prevent WebKit from blurring the search field and closing the picker before the row click.
+    // Native clicks still perform selection, and keyboard focus and scrolling are unchanged.
+    if(e.button===0&&e.target instanceof Element&&e.target.closest(
+      '.workspace-mobile-nav .workspace-side-chats [role="dialog"] button'))e.preventDefault();
+  },true);
+  new MutationObserver(sideChatPickers).observe(document.body,{childList:true,subtree:true,
+    attributes:true,attributeFilter:['aria-expanded']});
+  sideChatPickers();
+
   const status=document.createElement('span');status.className='or-handy-status';status.setAttribute('role','status');
   const icons={
     idle:'<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/>',

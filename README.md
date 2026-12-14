@@ -14,7 +14,7 @@ No `orx` command, API key, or Handy account is required. The base setup is local
 
 Choose **Microphone** in **Settings → Integrations → Dictation add-on**, or leave it on **System default**. The list comes from the device viewing the page, so an iPhone lists its own inputs, not the host Mac’s. If device names are hidden, allow the mic during a dictation and refresh the list. Settings also shows the last mic the browser reported. If browser audio processing disrupts playback, try turning off echo cancellation there. Place the cursor in the main prompt or a side-chat prompt and tap its mic. The transcript goes back only to that draft. Grant microphone access only for this site. Tap the square to finish and insert the transcript at the cursor, or **×** to discard without uploading. The add-on never sends your prompt. The audio is sent to the host Mac only after you stop, processed locally, then removed after the request.
 
-Under **Settings → Integrations → Dictation add-on**, use **Keep model warm**: **Off**, **2 minutes**, or **Until turned off**. It only loads after a recording; restarting the preview releases it. The settings panel also shows timing for the most recent dictation on that page. Close the launcher or press Ctrl+C to stop the add-on.
+Under **Settings → Integrations → Dictation add-on**, use **Keep model warm**: **Off**, **2 minutes**, or **Until turned off**. It only loads after a recording; restarting the preview releases it. The settings panel also shows timing for the most recent dictation on that page. The Terminal launcher pauses dictation after OpenResearch has been unavailable for five seconds and resumes when it reopens. Close the launcher or press Ctrl+C to stop the watcher completely.
 
 ## Optional iPhone access
 
@@ -24,7 +24,7 @@ For a direct Safari HTTPS link without a phone SSH client, see [the owner-restri
 
 ## Optional startup at login
 
-After setup, close the manual launcher and run **Enable Start at Login.command** on your Mac. It registers a user-only login item. The add-on waits for OpenResearch after you log in, then launches in the background. If the add-on stops while OpenResearch is available, it starts again. It never opens a browser or touches the microphone. Keep the extracted folder in place, and run **Disable Start at Login.command** before removing or moving it. This is optional and does not configure Tailscale or SSH.
+After setup, close the manual launcher and run **Enable Start at Login.command** on your Mac. It registers a user-only login item. The add-on waits for OpenResearch after you log in, then launches in the background. If OpenResearch stays unavailable for a few seconds, the login supervisor stops the add-on and releases any warm model, then starts it again when OpenResearch reopens. If the add-on stops while OpenResearch is available, it starts again. The manual launcher still runs until you close it. It never opens a browser or touches the microphone. Keep the extracted folder in place, and run **Disable Start at Login.command** before removing or moving it. This is optional and does not configure Tailscale or SSH.
 
 ## Updates
 
@@ -37,3 +37,7 @@ Build the optional worker using [the source instructions](worker-source/README.m
 ## Credits
 
 Handy and its model are downloaded separately; this project is not affiliated with the developers of OpenResearch or Handy. The optional warm worker uses [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp); build instructions and third-party runtime notices are in [worker-source](worker-source/). The Home Screen icon adapts the OpenResearch mark for the add-on.
+
+### iPhone browser fixes
+
+When saved side chats exist, the bottom **Side chat** button opens the picker. Use the plus in the picker to start a new side chat. The usage popover opens above the mobile sidebar without closing it. These changes apply only to the add-on browser view, not the OpenResearch desktop app.
