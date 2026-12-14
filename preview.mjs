@@ -2,6 +2,7 @@ import http from 'node:http';
 import { createWarmWorker } from './warm-worker.mjs';
 import { checkRelease, compareVersions, repository, version as addonVersion } from './release-check.mjs';
 import { pendingUpdate, stageUpdate } from './signed-update.mjs';
+import { createRestartGuard } from './restart-guard.mjs';
 import { updatePrefs,setUpdatePreference,reserveDaily,rememberRelease } from './update-preferences.mjs';
 import { readFile, mkdtemp, writeFile, rm, access, stat } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
@@ -31,11 +32,13 @@ const updateDir=typeof process.send==='function' ? process.env.OR_UPDATE_DIR : u
 // of a side-by-side signed release.
 const prefsRoot=path.join(path.dirname(process.env.OR_SETUP_PATH ||
   fileURLToPath(new URL('setup-handy.sh',import.meta.url))),'.local');
+const restartSupported=Boolean(updateDir&&process.env.OR_PREVIEW_RESTART==='1');
+const restartGuard=createRestartGuard();
 const releases='https://github.com/'+repository+'/releases';
 let downloadTask;
 async function choices(){
   const x=await updatePrefs(prefsRoot,updateDir);
-  return {dailyCheck:x.daily,autoInstall:x.install,autoSupported:Boolean(updateDir),prefsInitialized:x.initialized};
+  return {dailyCheck:x.daily,autoInstall:x.install,autoSupported:Boolean(updateDir),restartSupported,prefsInitialized:x.initialized};
 }
 async function updateState(){
   return {...await choices(),queued:updateDir?(await pendingUpdate(updateDir,addonVersion))?.version ?? null:null};
@@ -47,7 +50,7 @@ function fromCached(x){
   return {version:addonVersion,latest,update:compareVersions(latest,addonVersion)>0,
     releases,releaseUrl:releases+'/tag/'+tag};
 }
-async function checkAddOn(daily){
+async function checkAddOn(daily,manualInstall=false){
   let result;
   if(daily){
     const {run,snapshot}=await reserveDaily(prefsRoot,updateDir);
@@ -58,7 +61,7 @@ async function checkAddOn(daily){
     result=await checkRelease();
     if(result.latest) await rememberRelease(prefsRoot,updateDir,{tag:new URL(result.releaseUrl).pathname.split('/').at(-1)});
   }
-  if(!result.update||!updateDir||!(await choices()).autoInstall)return {...result,...await updateState()};
+  if(!result.update||!updateDir||(!manualInstall&&!(await choices()).autoInstall))return {...result,...await updateState()};
   const queued=(await pendingUpdate(updateDir,addonVersion))?.version;
   if(queued!==result.latest){
     try {
@@ -72,6 +75,15 @@ async function checkAddOn(daily){
     }
   }
   return {...result,...await updateState()};
+}
+function restartIfIdle(){
+  if(!restartGuard.requested)return;
+  const version=restartGuard.take(occupied);
+  if(version)process.send?.({type:'restart-for-update',version});
+}
+if(restartSupported){
+  const poll=setInterval(restartIfIdle,1000);
+  poll.unref();
 }
 const token = randomBytes(24).toString('hex');
 const script = (await readFile(new URL('dictation.js',import.meta.url),'utf8')).replace('__PREVIEW_TOKEN__',token);
@@ -128,6 +140,8 @@ function headers(req) {
   delete h['x-preview-warm'];
   delete h['x-preview-auto'];
   delete h['x-preview-check'];
+  delete h['x-preview-capture'];
+  delete h['x-preview-capture-id'];
   delete h['x-preview-update-setting'];
   delete h['if-none-match'];
   delete h['if-modified-since'];
@@ -138,6 +152,8 @@ async function transcribe(req,res) {
     return json(res,403,{error:'Open the preview directly.'});
   if (!/^(audio\/(mp4|x-m4a|webm|ogg|mpeg|wav|x-wav)|video\/(webm|mp4))(?:;|$)/i.test(req.headers['content-type']||''))
     return json(res,415,{error:'Audio format not supported.'});
+  if(restartGuard.requested&&!restartGuard.capture('renew',req.headers['x-preview-capture-id']))
+    return json(res,409,{error:'The add-on is restarting. Refresh before recording again.'});
   if (occupied) return json(res,429,{error:'Handy is finishing another recording.'});
   if (Number(req.headers['content-length']) > limit) return json(res,413,{error:'Recording is too large.'});
   occupied = true;
@@ -216,7 +232,31 @@ const server=http.createServer((req,res)=>{
   if (req.url==='/__handy/check-update' && req.method==='POST') {
     if (!same(req) || req.headers['x-preview-token']!==token)
       return json(res,403,{error:'Open the preview directly.'});
-    void checkAddOn(req.headers['x-preview-check']==='daily').then(result=>json(res,200,result),()=>json(res,502,{error:'Could not check GitHub.'}));
+    const kind=req.headers['x-preview-check'];
+    if(kind==='install'&&!restartSupported)
+      return json(res,409,{error:'Install the new launcher once to use manual install and restart.'});
+    void checkAddOn(kind==='daily',kind==='install').then(result=>json(res,200,result),()=>json(res,502,{error:'Could not check GitHub.'}));
+    return;
+  }
+  if (req.url==='/__handy/capture' && req.method==='POST') {
+    if (!same(req) || req.headers['x-preview-token']!==token)
+      return json(res,403,{error:'Open the preview directly.'});
+    const id=req.headers['x-preview-capture-id'], action=req.headers['x-preview-capture'];
+    if(typeof id!=='string'||!(/^[a-f0-9-]{36}$/).test(id)||!['start','renew','end'].includes(action))
+      return json(res,400,{error:'Invalid recording reservation.'});
+    if(!restartGuard.capture(action,id))
+      return json(res,409,{error:'The add-on is restarting, or the recording expired. Refresh and try again.'});
+    return json(res,200,{ok:true});
+  }
+  if (req.url==='/__handy/restart-update' && req.method==='POST') {
+    if (!same(req) || req.headers['x-preview-token']!==token)
+      return json(res,403,{error:'Open the preview directly.'});
+    if(!restartSupported)return json(res,409,{error:'Restart the add-on on the Mac to install this update.'});
+    void pendingUpdate(updateDir,addonVersion).then(entry=>{
+      if(!entry)return json(res,409,{error:'No verified update is ready. Check for updates first.'});
+      const version=restartGuard.request(entry.version);
+      json(res,202,{version});
+    },()=>json(res,500,{error:'Could not verify the staged update.'}));
     return;
   }
   if (req.url==='/__handy/auto-update' && req.method==='POST') {

@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.10
+
+- Separate the GitHub release link from downloading and verifying an update.
+- Restart the add-on from Settings once an update is verified, after active dictation finishes. Keep the previous version if the update fails to launch.
+- Run the new launcher once to enable the in-page restart on an existing setup.
+
 ## v0.1.9
 
 - Add a microphone to each side-chat composer, alongside the mic in the main chat.

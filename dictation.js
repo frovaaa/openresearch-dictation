@@ -233,6 +233,9 @@
   const ms=n=>n>=1000?(n/1000).toFixed(2)+' s':Math.round(n)+' ms';
   const updateRow=document.createElement('div');updateRow.className='or-handy-setup-actions';
   const updateButton=setupButton('Check for updates');
+  const installUpdateButton=setupButton('Download and verify update');installUpdateButton.hidden=true;
+  const restartUpdateButton=setupButton('Restart add-on to install');restartUpdateButton.hidden=true;
+  let restartRequested=false;
   const updateStatus=document.createElement('span');updateStatus.className='or-handy-status';
   updateStatus.setAttribute('role','status');
   const releaseLink=document.createElement('a');releaseLink.className='or-handy-action';releaseLink.target='_blank';
@@ -288,19 +291,22 @@
   updatesHelp.textContent='These preferences apply to every browser connected to this Mac. Daily checks run while the page is open.';
   installLabel.append(autoInstall);
   updateLabel.append(autoUpdate);
-  updateRow.append(updateButton,releaseLink);
+  updateRow.append(updateButton,installUpdateButton,restartUpdateButton,releaseLink);
   updates.append(updatesTitle,updatesHelp,updateLabel,installLabel,installHelp,updateRow,updateStatus);prefs.append(updates);
   let updateAvailable=false;
   function mountUpdateBadge(){
     const badge=document.querySelector('button[aria-label="Settings"]');
     if(badge)badge.toggleAttribute('data-or-dictation-update',updateAvailable);
   }
-  async function checkForUpdates(manual=false){
-    if(updateButton.disabled)return;
-    updateButton.disabled=true;
-    if(manual){releaseLink.hidden=true;updateStatus.textContent='Checking GitHub…';}
+  async function checkForUpdates(manual=false,install=false){
+    if(updateButton.disabled||restartRequested)return;
+    updateButton.disabled=true;installUpdateButton.disabled=true;restartUpdateButton.disabled=true;
+    if(manual){
+      releaseLink.hidden=true;installUpdateButton.hidden=true;restartUpdateButton.hidden=true;
+      updateStatus.textContent=install?'Downloading and verifying…':'Checking GitHub…';
+    }
     try{
-      const r=await fetch('/__handy/check-update',{method:'POST',headers:{'X-Preview-Token':token,'X-Preview-Check':manual?'manual':'daily'}});
+      const r=await fetch('/__handy/check-update',{method:'POST',headers:{'X-Preview-Token':token,'X-Preview-Check':install?'install':manual?'manual':'daily'}});
       const result=await r.json();if(!r.ok)throw Error(result.error);
       syncUpdatePrefs(result);
       if(result.skipped)return;
@@ -311,17 +317,21 @@
         }
       }else if(result.update){
         updateAvailable=true;mountUpdateBadge();
-        updateStatus.textContent=result.queued===result.latest
-          ? 'Version '+result.latest+' is ready for the next add-on start.'
+        const queued=result.queued===result.latest;
+        updateStatus.textContent=queued
+          ? 'Version '+result.latest+' is verified and ready. '+(result.restartSupported
+            ? 'You can restart the add-on now.' : 'Restart the launcher on the Mac to install it.')
           : (result.autoError||'Version '+result.latest+' is available (installed: '+result.version+').');
-        releaseLink.textContent='Download update';releaseLink.href=result.releaseUrl;releaseLink.hidden=result.queued===result.latest;
+        installUpdateButton.hidden=queued||!result.restartSupported;
+        restartUpdateButton.hidden=!queued||!result.restartSupported;
+        releaseLink.textContent='View on GitHub';releaseLink.href=result.releaseUrl;releaseLink.hidden=false;
       }else{
         updateAvailable=false;mountUpdateBadge();
         updateStatus.textContent=manual?'Up to date: '+result.version+'.':'';
-        releaseLink.hidden=true;
+        releaseLink.hidden=true;installUpdateButton.hidden=true;restartUpdateButton.hidden=true;
       }
     }catch(e){if(manual)updateStatus.textContent=e.message||'Could not check for updates.';}
-    finally{updateButton.disabled=false;}
+    finally{updateButton.disabled=false;installUpdateButton.disabled=false;restartUpdateButton.disabled=false;}
   }
   async function checkIfDue(){
     if(document.hidden)return;
@@ -332,6 +342,19 @@
     }catch{}
   }
   updateButton.addEventListener('click',()=>{void checkForUpdates(true);});
+  installUpdateButton.addEventListener('click',()=>{void checkForUpdates(true,true);});
+  restartUpdateButton.addEventListener('click',async()=>{
+    if(restartRequested||restartUpdateButton.disabled)return;
+    restartRequested=true;restartUpdateButton.disabled=true;updateButton.disabled=true;
+    try{
+      const r=await fetch('/__handy/restart-update',{method:'POST',headers:{'X-Preview-Token':token}});
+      const d=await r.json();if(!r.ok)throw Error(d.error);
+      updateStatus.textContent='Restart requested for v'+d.version+'. The add-on waits for dictation to finish. Refresh this page after it restarts.';
+    }catch(e){
+      restartRequested=false;restartUpdateButton.disabled=false;updateButton.disabled=false;
+      updateStatus.textContent=e.message||'Could not restart the add-on.';
+    }
+  });
   void checkIfDue();
   const updateTimer=setInterval(checkIfDue,60*60*1000);
   window.addEventListener('pagehide',e=>{if(!e.persisted)clearInterval(updateTimer);},{once:true});
@@ -386,7 +409,7 @@
   cancel.addEventListener('click',()=>{
     if(recorder?.state!=='recording')return;
     recorder.onstop=null;recorder.ondataavailable=null;recorder.onerror=null;
-    recorder.stop();recorder=null;chunks=[];release();
+    recorder.stop();recorder=null;chunks=[];release();endCapture();
     pending=false;close.disabled=false;setState('idle');panel('hidden');
   });
   let stoppedAt=0;
@@ -613,8 +636,27 @@
   }
   new MutationObserver(mount).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['inert','hidden','aria-hidden','aria-readonly','disabled','contenteditable']});
   mount();
+  let captureId=null,captureHeartbeat;
+  async function sendCapture(action,id){
+    const r=await fetch('/__handy/capture',{method:'POST',keepalive:action==='end',headers:{
+      'X-Preview-Token':token,'X-Preview-Capture':action,'X-Preview-Capture-Id':id
+    }});
+    if(!r.ok)throw Error((await r.json().catch(()=>null))?.error||'Could not reserve the microphone.');
+  }
+  async function beginCapture(){
+    if(!hostSetup?.restartSupported)return;
+    const id=crypto.randomUUID();
+    await sendCapture('start',id);
+    captureId=id;
+    captureHeartbeat=setInterval(()=>void sendCapture('renew',id).catch(()=>{}),20000);
+  }
+  function endCapture(){
+    clearInterval(captureHeartbeat);
+    const id=captureId;captureId=null;
+    if(id)void sendCapture('end',id).catch(()=>{});
+  }
   function release(){clearTimeout(timer);clearInterval(pulseTimer);stream?.getTracks().forEach(t=>t.stop());stream=null;}
-  window.addEventListener('pagehide',()=>{if(recorder?.state==='recording'){recorder.onstop=null;recorder.stop();}release();});
+  window.addEventListener('pagehide',()=>{if(recorder?.state==='recording'){recorder.onstop=null;recorder.stop();}release();endCapture();});
   async function startDictation(el,input){
     if(pending||!controls.has(el))return;
     panelAnchor=input;input.after(wrap);
@@ -637,6 +679,10 @@
     pending=true;insert.hidden=true;transcript.hidden=true;status.textContent='';
     if(!target){pending=false;status.textContent='Open an OpenResearch prompt first.';return;}
     panel('hidden');
+    try{await beginCapture();}
+    catch(e){
+      pending=false;setState('idle');panel('notice');status.textContent=e.message;return;
+    }
     try{
       const requestedMic=microphone;
       const audio={};
@@ -648,19 +694,19 @@
       const matches=!requestedMic||!actual.deviceId||actual.deviceId===requestedMic;
       showActualInput(track?.label,actual,matches);
       if(!track||!matches){
-        release();pending=false;setState('idle');panel('notice');
+        release();endCapture();pending=false;setState('idle');panel('notice');
         status.textContent='The browser did not open the selected microphone. Check the microphone setting and try again.';
         return;
       }
       const mime=['audio/mp4','audio/webm;codecs=opus','audio/webm'].find(m=>MediaRecorder.isTypeSupported(m));
       recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);chunks=[];
       recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
-      recorder.onerror=()=>{release();pending=false;close.disabled=false;setState('idle');panel('notice');status.textContent='Recording failed.';};
+      recorder.onerror=()=>{release();endCapture();pending=false;close.disabled=false;setState('idle');panel('notice');status.textContent='Recording failed.';};
       recorder.onstop=async()=>{
         release();setState('working');panel('working');status.textContent='Transcribing…';
         try{
           const clip=new Blob(chunks,{type:recorder.mimeType||mime||'audio/mp4'});
-          const r=await fetch('/__handy/transcribe',{method:'POST',headers:{'X-Preview-Token':token,'X-Preview-Warm':warmMode},body:clip});
+          const r=await fetch('/__handy/transcribe',{method:'POST',headers:{'X-Preview-Token':token,'X-Preview-Warm':warmMode,...(captureId?{'X-Preview-Capture-Id':captureId}:{})},body:clip});
           const d=await r.json();
           if(r.status===503&&Array.isArray(d.missing)){hostSetup=d;showSetup(d);return;}
           if(!r.ok)throw Error(d.error);
@@ -669,14 +715,14 @@
           else showTranscriptFallback(text);
           if(d.timing)lastTiming={...d.timing,backend:d.backend,total:performance.now()-(stoppedAt||performance.now())};
         }catch(e){panel('notice');status.textContent=e.message||'Could not transcribe.';}
-        finally{chunks=[];pending=false;close.disabled=false;setState('idle');}
+        finally{endCapture();chunks=[];pending=false;close.disabled=false;setState('idle');}
       };
       stoppedAt=0;recorder.start();timer=setTimeout(stopRecording,60000);
       setState('recording');close.disabled=true;panel('recording');started=Date.now();
       status.textContent='Recording';clock.textContent='0:00';
       pulseTimer=setInterval(()=>{const sec=Math.floor((Date.now()-started)/1000);
         clock.textContent=Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');},1000);
-    }catch(e){release();pending=false;close.disabled=false;setState('idle');panel('notice');status.textContent=e.name==='NotAllowedError'?'Allow microphone access for this page in your browser.':microphone&&['NotFoundError','OverconstrainedError','NotReadableError'].includes(e.name)?'The selected microphone is unavailable. Reconnect it or choose another under Settings → Integrations → Dictation add-on.':'Could not start the microphone.';}
+    }catch(e){release();endCapture();pending=false;close.disabled=false;setState('idle');panel('notice');status.textContent=e.name==='NotAllowedError'?'Allow microphone access for this page in your browser.':microphone&&['NotFoundError','OverconstrainedError','NotReadableError'].includes(e.name)?'The selected microphone is unavailable. Reconnect it or choose another under Settings → Integrations → Dictation add-on.':'Could not start the microphone.';}
   }
   insert.addEventListener('click',()=>{
     if(!sameTarget()){status.textContent='Prompt changed. Copy the text instead.';return;}
