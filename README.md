@@ -14,7 +14,7 @@ No `orx` command, API key, or Handy account is required. The base setup is local
 
 Place the cursor in the prompt and tap the mic. Grant microphone access only for this site. Tap the square to finish and insert the transcript at the cursor, or **×** to discard without uploading. The add-on never sends your prompt. The audio is sent to the host Mac only after you stop, processed locally, then removed after the request.
 
-Use the sliders next to the mic for **Keep model warm**: **Off**, **2 minutes**, or **Until turned off**. It only loads after a recording; restarting the preview releases it. The settings panel also shows timing for the most recent dictation on that page. Close the launcher or press Ctrl+C to stop the add-on.
+Under **Settings → Integrations → Dictation add-on**, use **Keep model warm**: **Off**, **2 minutes**, or **Until turned off**. It only loads after a recording; restarting the preview releases it. The settings panel also shows timing for the most recent dictation on that page. Close the launcher or press Ctrl+C to stop the add-on.
 
 ## Optional iPhone access
 
@@ -22,13 +22,17 @@ The simplest private option is an SSH local forward over a private network such 
 
 For a direct Safari HTTPS link without a phone SSH client, see [the owner-restricted Tailscale setup](TAILSCALE.md). The release does not change network permissions or enable remote access during installation. Do not expose OpenResearch to the public internet.
 
+## Optional startup at login
+
+After setup, close the manual launcher and run **Enable Start at Login.command** on your Mac. It registers a user-only login item. The add-on starts in the background, without opening a browser or touching the microphone. OpenResearch itself must still be running. Keep the extracted folder in place, and run **Disable Start at Login.command** before removing or moving it. This is optional and does not configure Tailscale or SSH.
+
 ## Updates
 
-In the add-on, use **Settings → Integrations → Dictation add-on → Check for updates** (or open the sliders next to the mic). You can opt in to daily checks while OpenResearch is open. When a new release is available, a blue dot appears by the settings icon and the panel links to the release. Checks use GitHub’s public release API without a login or token. There is no background installer. To upgrade, stop the old launcher, extract the new ZIP into a separate folder and follow that release’s instructions. The model is stored in your user Library and can be reused. Keep the old folder if you want an easy rollback.
+In the add-on, use **Settings → Integrations → Dictation add-on → Check for updates**. You can opt in to daily checks while OpenResearch is open. When a new release is available, a blue dot appears on the main Settings button and the panel links to the release. Checks use GitHub’s public release API without a login or token. For hands-off updates, turn on **Install verified updates on next start**; this is off by default. Enable daily checks on the browser you normally use. An update is downloaded only after a check, and its Ed25519 signature and ZIP checksum are checked against a pinned public key. On the next add-on launch, the launcher tries the update and falls back if it cannot start. It never closes a browser, interrupts a recording, installs system dependencies or changes OpenResearch. This release must be installed once manually if you are coming from an older ZIP. To upgrade, stop the old launcher, extract the new ZIP into a separate folder and follow that release’s instructions. The model is stored in your user Library and can be reused. Keep the old folder if you want an easy rollback.
 
 ## Build a release
 
-Build the optional worker using [the source instructions](worker-source/README.md), commit the release, then run `scripts/package-release.sh /path/to/or-dictation-worker`. The script packages the committed snapshot and emits a SHA-256 file.
+Build the optional worker using [the source instructions](worker-source/README.md), commit the release, then run `scripts/package-release.sh /path/to/or-dictation-worker`. The script packages the committed snapshot and emits a SHA-256 file. For automatic installation, a maintainer must also use \`node scripts/sign-release.mjs /private/path/to/release-key.pem dist/OpenResearch-Dictation-macOS-arm64.zip\` and publish both generated update-manifest files. Never put the private signing key in the repo.
 
 ## Credits
 

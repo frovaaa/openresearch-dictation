@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.3
+
+- Optional signed add-on updates, installed on the next add-on start rather than during use.
+- Optional macOS login scripts independent of update preferences.
+- Show the selected model and whether it is warm, loading, unloaded, or transcribing.
+
+- Keep only the recording controls in the composer. Setup, warm mode, version, timings, and update checks are in Dictation add-on under Settings → Integrations.
+
 ## v0.1.2
 
 - Add dictation controls and the add-on update checker to Settings → Integrations. The sliders next to the chat mic remain available.

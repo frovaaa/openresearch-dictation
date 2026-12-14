@@ -14,7 +14,7 @@ export OR_OWNER="you@example.com"
 umask 077
 mkdir -p .local
 node -e 'const fs=require("node:fs"); if(!process.env.OR_HOST||!process.env.OR_OWNER)process.exit(2); fs.writeFileSync(".local/tailscale-owner.json",JSON.stringify({authority:process.env.OR_HOST,owner:process.env.OR_OWNER}),{mode:0o600});'
-OR_PREVIEW_PORT=4794 OR_PREVIEW_TAILSCALE_CONFIG="$PWD/.local/tailscale-owner.json" node preview.mjs
+OR_PREVIEW_PORT=4794 OR_PREVIEW_TAILSCALE_CONFIG="$PWD/.local/tailscale-owner.json" node supervise.mjs
 ```
 
 In another Terminal:

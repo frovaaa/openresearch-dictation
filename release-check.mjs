@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 
-const {version, repository} = JSON.parse(await readFile(new URL('release-version.json',import.meta.url),'utf8'));
+export const {version, repository} = JSON.parse(await readFile(new URL('release-version.json',import.meta.url),'utf8'));
 if (!/^\d+\.\d+\.\d+$/.test(version) || !/^[\w.-]+\/[\w.-]+$/.test(repository)) throw Error('Invalid release metadata');
 const releases = 'https://github.com/'+repository+'/releases';
 const endpoint = 'repos/'+repository+'/releases/latest';

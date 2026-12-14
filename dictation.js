@@ -55,11 +55,12 @@
     .or-handy-command { min-height:44px; resize:none; font-family:ui-monospace,monospace; font-size:12px; }
     .or-handy-action:hover { background:var(--accent,rgba(128,128,128,.13)); }
     .or-handy-close { margin-inline-start:auto; }
-    .or-handy-trigger.or-handy-gear { width:28px; flex-basis:28px; }
-    @media (pointer:coarse) { .or-handy-trigger.or-handy-gear { width:44px; flex-basis:44px; } }
-    .or-handy-gear[data-update="true"]::after { content:""; position:absolute; width:6px; height:6px;
-      right:5px; top:6px; border-radius:50%; background:#477bfa; }
-    .or-handy-gear[hidden] { display:none!important; }
+    [data-or-dictation-update] { position:relative; }
+    [data-or-dictation-update]::after { content:""; position:absolute; width:6px; height:6px;
+      right:2px; top:2px; border-radius:50%; background:#477bfa; pointer-events:none; }
+    .or-handy-integration [hidden] { display:none!important; }
+    .or-handy-setup-link { margin-inline-start:auto; text-decoration:underline; }
+    .or-handy-setup-notice { padding-block:8px; }
     .or-handy-warm { display:flex; align-items:center; justify-content:space-between; gap:12px;
       min-height:44px; font-size:13px; cursor:pointer; }
     .or-handy-warm select { max-width:60%; min-height:36px; padding:3px 6px; color:inherit;
@@ -92,9 +93,6 @@
   }
   setState('idle');
   button.className='or-handy-trigger';
-  const gear=document.createElement('button');gear.type='button';gear.className='or-handy-trigger or-handy-gear';
-  gear.title='Dictation settings';gear.setAttribute('aria-label',gear.title);gear.setAttribute('aria-expanded','false');
-  gear.innerHTML='<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.2" fill="var(--background,white)"/><circle cx="15" cy="17" r="2.2" fill="var(--background,white)"/></svg>';
   const wrap=document.createElement('div');wrap.className='or-handy-panel';wrap.hidden=true;
   const head=document.createElement('div');head.className='or-handy-head';
   const title=document.createElement('span');title.textContent='Handy dictation';
@@ -112,10 +110,28 @@
   const setupButton=(label)=>{
     const el=document.createElement('button');el.type='button';el.textContent=label;el.className='or-handy-action';return el;
   };
+  const setupMessage=document.createElement('span');setupMessage.className='or-handy-status';
+  setupMessage.setAttribute('role','status');
+  const setupLink=document.createElement('a');setupLink.textContent='Set up dictation';
+  setupLink.className='or-handy-action or-handy-setup-link';setupLink.hidden=true;
+  setupLink.addEventListener('click',e=>{
+    const settings=document.querySelector('button[aria-label="Settings"]');
+    if(setupLink.getAttribute('href')!=='#' || !settings)return;
+    e.preventDefault();settings.click();
+  });
   const copy=setupButton('Copy command');
   const recheck=setupButton('Check again');
-  setupActions.append(copy,recheck);setup.append(instructions,command,setupActions);
+  setupActions.append(copy,recheck);setup.append(instructions,command,setupActions,setupMessage);
   const prefs=document.createElement('div');prefs.className='or-handy-pref';prefs.hidden=true;
+  const versionInfo=document.createElement('div');versionInfo.className='or-handy-status';
+  const modelInfo=document.createElement('div');modelInfo.className='or-handy-status';
+  modelInfo.textContent='Checking speech model…';
+  prefs.append(versionInfo,modelInfo,setup);
+  function updateModelInfo(state){
+    const labels={'not-loaded':'Not loaded',loading:'Loading',warm:'Warm',transcribing:'Transcribing'};
+    const text=(state.modelLabel||'Parakeet TDT 0.6B v3')+' · '+(!state.ready?'Setup needed':labels[state.modelState]||'Ready');
+    if(modelInfo.textContent!==text)modelInfo.textContent=text;
+  }
   const warmLabel=document.createElement('label');warmLabel.className='or-handy-warm';warmLabel.textContent='Keep model warm';
   const warmToggle=document.createElement('select');
   for(const [value,label] of [['off','Off'],['idle','2 minutes'],['always','Until turned off']]){
@@ -143,8 +159,34 @@
   const autoUpdate=document.createElement('input');autoUpdate.type='checkbox';
   const autoKey='or-dictation-check-daily', checkedKey='or-dictation-last-check';
   try{autoUpdate.checked=localStorage.getItem(autoKey)==='1';}catch{}
+  const installLabel=document.createElement('label');installLabel.className='or-handy-warm';
+  installLabel.textContent='Install verified updates on next start';
+  const autoInstall=document.createElement('input');autoInstall.type='checkbox';autoInstall.disabled=true;
+  const installHelp=document.createElement('span');installHelp.className='or-handy-status';
+  installHelp.id='or-handy-auto-help';autoInstall.setAttribute('aria-describedby',installHelp.id);
+  installLabel.append(autoInstall);
   updateLabel.append(autoUpdate);
-  updateRow.append(updateButton,releaseLink);prefs.append(updateLabel,updateRow,updateStatus);
+  updateRow.append(updateButton,releaseLink);prefs.append(updateLabel,installLabel,installHelp,updateRow,updateStatus);
+  autoInstall.addEventListener('change',async()=>{
+    autoInstall.disabled=true;
+    try{
+      const r=await fetch('/__handy/auto-update',{method:'POST',headers:{'X-Preview-Token':token,'X-Preview-Auto':autoInstall.checked?'on':'off'}});
+      const d=await r.json();if(!r.ok)throw Error(d.error);
+      autoInstall.checked=d.autoInstall;
+      installHelp.textContent=d.autoInstall?'Verified updates are downloaded when checked and applied next time the add-on starts.':'No updates will be installed automatically.';
+      if(d.autoInstall){
+        autoUpdate.checked=true;
+        try{localStorage.setItem(autoKey,'1');localStorage.removeItem(checkedKey);}catch{}
+        void checkForUpdates(true);
+      }
+    }catch(e){autoInstall.checked=!autoInstall.checked;installHelp.textContent=e.message;}
+    finally{autoInstall.disabled=false;}
+  });
+  let updateAvailable=false;
+  function mountUpdateBadge(){
+    const badge=document.querySelector('button[aria-label="Settings"]');
+    if(badge)badge.toggleAttribute('data-or-dictation-update',updateAvailable);
+  }
   async function checkForUpdates(manual=false){
     if(updateButton.disabled)return;
     updateButton.disabled=true;
@@ -158,11 +200,13 @@
           releaseLink.textContent='Open releases';releaseLink.href=result.releases;releaseLink.hidden=false;
         }
       }else if(result.update){
-        gear.dataset.update='true';gear.setAttribute('aria-label','Dictation settings (update available)');
-        updateStatus.textContent='Version '+result.latest+' is available (installed: '+result.version+').';
-        releaseLink.textContent='Download update';releaseLink.href=result.releaseUrl;releaseLink.hidden=false;
+        updateAvailable=true;mountUpdateBadge();
+        updateStatus.textContent=result.queued===result.latest
+          ? 'Version '+result.latest+' is ready for the next add-on start.'
+          : (result.autoError||'Version '+result.latest+' is available (installed: '+result.version+').');
+        releaseLink.textContent='Download update';releaseLink.href=result.releaseUrl;releaseLink.hidden=result.queued===result.latest;
       }else{
-        delete gear.dataset.update;gear.setAttribute('aria-label',gear.title);
+        updateAvailable=false;mountUpdateBadge();
         updateStatus.textContent=manual?'Up to date: '+result.version+'.':'';
         releaseLink.hidden=true;
       }
@@ -186,12 +230,6 @@
   const updateTimer=setInterval(checkIfDue,60*60*1000);
   window.addEventListener('pagehide',()=>clearInterval(updateTimer),{once:true});
   window.addEventListener('pageshow',e=>{if(e.persisted)checkIfDue();});
-  gear.addEventListener('click',()=>{
-    if(pending)return;
-    if(wrap.dataset.mode==='settings'){panel('hidden');return;}
-    title.textContent='Dictation settings';status.textContent='';panel('settings');
-    void refreshPrefs();
-  });
   async function refreshPrefs(){
     warmToggle.disabled=true;warmHelp.textContent='Checking the Mac…';
     timingHelp.hidden=!lastTiming;
@@ -202,7 +240,19 @@
         ' phone / connection · '+ms(prepareMs)+' audio prep · '+ms(transcribeMs)+' transcription ('+label+').';
     }
     try{
-      const {warmAvailable}=await checkHost();
+      const state=await checkHost();
+      const {warmAvailable}=state;
+      updateModelInfo(state);
+      versionInfo.textContent=state.addonVersion?'Add-on v'+state.addonVersion:'';
+      setup.hidden=state.ready;
+      autoInstall.disabled=!state.autoSupported;autoInstall.checked=Boolean(state.autoInstall);
+      installHelp.textContent=state.autoSupported
+        ? 'Verified updates wait for the next add-on start. OpenResearch itself is unchanged.'
+        : 'Launch the add-on with its Start command to use automatic installation.';
+      if(!state.ready){
+        instructions.textContent='Missing: '+state.missing.join(', ')+'. Run this once in Terminal on the Mac, then check again.';
+        command.value=state.setupCommand;
+      }
       warmToggle.value=warmAvailable?warmMode:'off';
       warmToggle.disabled=!warmAvailable;
       warmHelp.textContent=warmAvailable ? warmHint() :
@@ -237,24 +287,19 @@
   let stoppedAt=0;
   const stopRecording=()=>{if(recorder?.state==='recording'){stoppedAt=performance.now();recorder.stop();}};
   finish.addEventListener('click',stopRecording);
-  actions.append(cancel,status,clock,insert,finish);wrap.append(head,setup,prefs,transcript,actions);
+  actions.append(cancel,status,clock,setupLink,insert,finish);wrap.append(head,transcript,actions);
   function panel(mode){
     wrap.dataset.mode=mode;wrap.hidden=mode==='hidden';
-    head.hidden=!['setup','review','settings'].includes(mode);
-    prefs.hidden=mode!=='settings';
-    gear.hidden=mode==='recording'||mode==='working';
-    gear.setAttribute('aria-expanded',String(mode==='settings'));
-    actions.hidden=mode==='settings';
+    head.hidden=mode!=='review';
+    setupLink.hidden=mode!=='setup';
     clock.hidden=mode!=='recording';cancel.hidden=clock.hidden;finish.hidden=clock.hidden;
-    if(mode!=='setup')setup.hidden=true;
     if(mode!=='review'){transcript.hidden=true;insert.hidden=true;}
   }
   panel('hidden');
-  function showSetup(state){
-    title.textContent='Set up Handy on the Mac';
-    instructions.textContent='Missing: '+state.missing.join(', ')+'. Run this once in Terminal on the Mac hosting OpenResearch, then check again here.';
-    panel('setup');command.value=state.setupCommand;status.textContent='';setup.hidden=false;
-    transcript.hidden=true;insert.hidden=true;wrap.hidden=false;
+  function showSetup(){
+    const project=location.pathname.match(/^\/projects\/[^/]+/);
+    setupLink.href=project?project[0]+'/settings/integrations#dictation-addon':'#';
+    panel('setup');status.textContent='Dictation needs setup on the Mac.';
   }
   async function checkHost(){
     const r=await fetch('/__handy/status',{headers:{'X-Preview-Token':token},cache:'no-store'});
@@ -265,13 +310,13 @@
     panel('notice');title.textContent='Handy dictation';status.textContent='Ready. Tap the mic to record.';
   }
   copy.addEventListener('click',async()=>{
-    try{await navigator.clipboard.writeText(command.value);status.textContent='Copied the Mac setup command.';}
-    catch{command.focus();command.select();status.textContent='Select and copy the command above.';}
+    try{await navigator.clipboard.writeText(command.value);setupMessage.textContent='Copied the Mac setup command.';}
+    catch{command.focus();command.select();setupMessage.textContent='Select and copy the command above.';}
   });
   recheck.addEventListener('click',async()=>{
-    recheck.disabled=true;status.textContent='Checking the Mac…';
-    try{const state=await checkHost();if(state.ready)showReady();else showSetup(state);}
-    catch(e){status.textContent=e.message;}
+    recheck.disabled=true;setupMessage.textContent='Checking the Mac…';
+    try{await refreshPrefs();setupMessage.textContent=hostSetup?.ready?'Ready to dictate.':'';}
+    catch(e){setupMessage.textContent=e.message;}
     finally{recheck.disabled=false;}
   });
   void checkHost().catch(()=>{});
@@ -379,7 +424,7 @@
     status.textContent='Could not insert automatically.';
   }
   const integrationsCard=document.createElement('section');
-  integrationsCard.className='or-handy-integration settings-stack-section';
+  integrationsCard.className='or-handy-integration settings-stack-section';integrationsCard.id='dictation-addon';
   const integrationsTitle=document.createElement('h2');integrationsTitle.textContent='Dictation add-on';
   const integrationsDesc=document.createElement('p');
   integrationsDesc.className='or-handy-status';
@@ -395,16 +440,19 @@
         integrationsBody.append(prefs);prefs.hidden=false;
         stack.prepend(integrationsCard);
         void refreshPrefs();
+        if(location.hash==='#dictation-addon')integrationsCard.scrollIntoView({block:'start'});
       }
-    }else if(prefs.parentElement===integrationsBody){
+    }else if(integrationsCard.isConnected){
       integrationsCard.remove();
-      wrap.insertBefore(prefs,transcript);
-      prefs.hidden=wrap.dataset.mode!=='settings';
     }
   }
+  const statusTimer=setInterval(()=>{
+    if(integrationsCard.isConnected && !document.hidden)void checkHost().then(updateModelInfo,()=>{});
+  },4000);
+  window.addEventListener('pagehide',()=>clearInterval(statusTimer),{once:true});
   function mount(){
-    mountIntegration();
-    if(button.isConnected && gear.isConnected && wrap.isConnected)return;
+    mountIntegration();mountUpdateBadge();
+    if(button.isConnected && wrap.isConnected)return;
     const el=composer();
     if(!el)return;
     const input=el.closest('.composer-input');
@@ -413,9 +461,8 @@
       button.className=[...attach.classList].filter(c=>c!=='composer-attach').join(' ')+' or-handy-trigger';
       const anchor=attach.parentElement.tagName==='SPAN'?attach.parentElement:attach;
       if(!button.isConnected) anchor.after(button);
-      if(!gear.isConnected) button.after(gear);
       if(!wrap.isConnected) input.after(wrap);
-    } else if (!button.isConnected) el.parentElement.after(button,gear,wrap);
+    } else if (!button.isConnected) el.parentElement.after(button,wrap);
   }
   new MutationObserver(mount).observe(document.body,{subtree:true,childList:true});
   mount();

@@ -21,7 +21,7 @@ if ! /usr/bin/curl --noproxy '*' --fail --silent --max-time 3 -o /dev/null http:
   echo "Open the OpenResearch Mac app and leave it running, then retry." >&2; exit 1
 fi
 export OR_PREVIEW_PORT="${OR_PREVIEW_PORT:-4793}"
-node preview.mjs &
+node supervise.mjs &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
 trap 'exit 0' INT TERM

@@ -70,5 +70,5 @@ export function createWarmWorker(executable, modelPath, idleMs = 120_000) {
       }
     }
   }
-  return { transcribe, release, setMode };
+  return { transcribe, release, setMode, state:()=>worker ? (worker.ready?'warm':'loading') : 'not-loaded' };
 }

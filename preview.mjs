@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { createWarmWorker } from './warm-worker.mjs';
-import { checkRelease } from './release-check.mjs';
+import { checkRelease, version as addonVersion } from './release-check.mjs';
+import { autoEnabled, pendingUpdate, setAuto, stageUpdate } from './signed-update.mjs';
 import { readFile, mkdtemp, writeFile, rm, access, stat } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -24,9 +25,32 @@ const remote = identityFile ? JSON.parse(await readFile(identityFile,'utf8')) : 
 if (remote && (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+\.ts\.net:\d{1,5}$/.test(remote.authority)
     || !/^[^\s,@]+@[^\s,@]+$/.test(remote.owner))) throw Error('Invalid Tailscale access configuration');
 const publicOrigin = remote ? 'https://' + remote.authority : null;
+const updateDir=typeof process.send==='function' ? process.env.OR_UPDATE_DIR : undefined;
+let downloadTask;
+async function updateState(){
+  return {autoSupported:Boolean(updateDir),autoInstall:await autoEnabled(updateDir),
+    queued:updateDir?(await pendingUpdate(updateDir,addonVersion))?.version ?? null:null};
+}
+async function checkAddOn(){
+  const result=await checkRelease();
+  if(!result.update||!updateDir||!await autoEnabled(updateDir))return {...result,...await updateState()};
+  const queued=(await pendingUpdate(updateDir,addonVersion))?.version;
+  if(queued!==result.latest){
+    try {
+      if(!downloadTask){
+        const tag=new URL(result.releaseUrl).pathname.split('/').at(-1);
+        downloadTask=stageUpdate(updateDir,decodeURIComponent(tag),addonVersion).finally(()=>{downloadTask=undefined;});
+      }
+      await downloadTask;
+    }catch{
+      return {...result,...await updateState(),autoError:'The signed update could not be prepared. The installed version is unchanged.'};
+    }
+  }
+  return {...result,...await updateState()};
+}
 const token = randomBytes(24).toString('hex');
 const script = (await readFile(new URL('dictation.js',import.meta.url),'utf8')).replace('__PREVIEW_TOKEN__',token);
-const handy = fileURLToPath(new URL('vendor/Handy.app/Contents/MacOS/Handy',import.meta.url));
+const handy = process.env.OR_HANDY_APP_PATH ? path.join(process.env.OR_HANDY_APP_PATH,'Contents','MacOS','Handy') : fileURLToPath(new URL('vendor/Handy.app/Contents/MacOS/Handy',import.meta.url));
 const model = 'handy-computer/parakeet-tdt-0.6b-v3-gguf/parakeet-tdt-0.6b-v3-Q8_0.gguf';
 const modelFile = path.join(homedir(),'Library','Application Support','com.pais.handy','models',model.split('/').at(-1));
 const warmExecutable = fileURLToPath(new URL('vendor/or-dictation-worker', import.meta.url));
@@ -36,7 +60,7 @@ let warmGeneration = 0;
 for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130]]) {
   process.on(signal, () => { warmWorker.release({ abort: true }); process.exit(code); });
 }
-const setupFile = fileURLToPath(new URL('setup-handy.sh',import.meta.url));
+const setupFile = process.env.OR_SETUP_PATH || fileURLToPath(new URL('setup-handy.sh',import.meta.url));
 const shellQuote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 const relativeSetup = path.relative(homedir(), setupFile);
 const setupCommand = 'bash ' + (!relativeSetup.startsWith('..') && !path.isAbsolute(relativeSetup)
@@ -52,7 +76,7 @@ async function readiness() {
   const missing=[!hasHandy&&'Handy runtime',!hasModel&&'Parakeet model',!ffmpeg&&'ffmpeg'].filter(Boolean);
   return {ready:!missing.length,missing,setupCommand,ffmpeg};
 }
-async function publicStatus({ready,missing,setupCommand}) {return {ready,missing,setupCommand,warmAvailable:ready && await availableWarm()};}
+async function publicStatus({ready,missing,setupCommand}) {return {ready,missing,setupCommand,addonVersion,modelLabel:'Parakeet TDT 0.6B v3 · Q8',modelState:warmWorker.state()==='loading'?'loading':occupied?'transcribing':warmWorker.state(),autoSupported:Boolean(updateDir),autoInstall:await autoEnabled(updateDir),warmAvailable:ready && await availableWarm()};}
 const limit = 8 * 1024 * 1024;
 let occupied = false;
 const hostOK = req => remote
@@ -77,6 +101,7 @@ function headers(req) {
       if (k === 'forwarded' || k.startsWith('x-forwarded-') || k.startsWith('tailscale-')) delete h[k];
   }
   delete h['x-preview-warm'];
+  delete h['x-preview-auto'];
   delete h['if-none-match'];
   delete h['if-modified-since'];
   return h;
@@ -164,7 +189,17 @@ const server=http.createServer((req,res)=>{
   if (req.url==='/__handy/check-update' && req.method==='POST') {
     if (!same(req) || req.headers['x-preview-token']!==token)
       return json(res,403,{error:'Open the preview directly.'});
-    void checkRelease().then(result=>json(res,200,result),()=>json(res,502,{error:'Could not check GitHub.'}));
+    void checkAddOn().then(result=>json(res,200,result),()=>json(res,502,{error:'Could not check GitHub.'}));
+    return;
+  }
+  if (req.url==='/__handy/auto-update' && req.method==='POST') {
+    if (!same(req) || req.headers['x-preview-token']!==token)
+      return json(res,403,{error:'Open the preview directly.'});
+    if(!updateDir) return json(res,409,{error:'Start the add-on with its launcher to manage signed updates.'});
+    const enabled=req.headers['x-preview-auto'];
+    if(!['on','off'].includes(enabled))return json(res,400,{error:'Invalid update preference.'});
+    void setAuto(updateDir,enabled==='on').then(updateState).then(data=>json(res,200,data),
+      ()=>json(res,500,{error:'Could not save the update preference.'}));
     return;
   }
   if (req.url==='/__handy/warm-mode' && req.method==='POST') {
@@ -222,4 +257,7 @@ server.on('upgrade',(req,socket,head)=>{
   p.on('error',()=>socket.destroy());p.end();
 });
 server.requestTimeout=35000;
-server.listen(port,'127.0.0.1',()=>console.log('OpenResearch Handy preview at http://127.0.0.1:'+port));
+server.listen(port,'127.0.0.1',()=>{
+  console.log('OpenResearch Handy preview at http://127.0.0.1:'+port);
+  process.send?.({type:'ready'});
+});
