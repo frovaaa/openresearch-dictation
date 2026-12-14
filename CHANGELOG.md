@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.1
+
+- Use the custom navy OpenResearch icon in browser tabs as well as on iPhone Home Screen shortcuts.
+
 ## v0.1.0
 
 - In-app **Check for updates** and optional daily checks with links to GitHub Releases. No automatic installation.

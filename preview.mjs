@@ -14,6 +14,8 @@ const run = promisify(execFile);
 const port = Number(process.env.OR_PREVIEW_PORT || 4793);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("Invalid preview port");
 const iconPath='/openresearch-touch-v2.png';
+const tabIconPath='/openresearch-favicon-v1.png';
+const tabIcon=await readFile(new URL('assets/openresearch-triangle-48.png',import.meta.url));
 const homeIcon=await readFile(new URL('assets/openresearch-triangle-180.png',import.meta.url));
 const upstreamHost = '127.0.0.1:4792';
 // The HTTPS instance is a separate, loopback-only process behind Tailscale Serve.
@@ -61,7 +63,7 @@ const same = req => req.headers.origin === (publicOrigin || 'http://' + req.head
 const crossSiteOK = req => req.headers['sec-fetch-site']!=='cross-site' ||
   (remote && req.method==='GET' && (
     (req.url==='/' && req.headers['sec-fetch-mode']==='navigate' && req.headers['sec-fetch-dest']==='document') ||
-    req.url===iconPath || req.url==='/apple-touch-icon.png'));
+    req.url===iconPath || req.url===tabIconPath || req.url==='/apple-touch-icon.png'));
 function json(res, status, data) {
   res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff'});
   res.end(JSON.stringify(data));
@@ -148,10 +150,11 @@ const server=http.createServer((req,res)=>{
   if (!['GET','HEAD','OPTIONS'].includes(req.method) && !same(req))
     return json(res,403,{error:'Same-origin request required.'});
   if (!req.url?.startsWith('/') || req.url.startsWith('//')) return json(res,400,{error:'Invalid path.'});
-  if ((req.url===iconPath || req.url==='/apple-touch-icon.png') && ['GET','HEAD'].includes(req.method)) {
-    res.writeHead(200,{'content-type':'image/png','content-length':homeIcon.length,
+  if ((req.url===tabIconPath || req.url===iconPath || req.url==='/apple-touch-icon.png') && ['GET','HEAD'].includes(req.method)) {
+    const icon=req.url===tabIconPath?tabIcon:homeIcon;
+    res.writeHead(200,{'content-type':'image/png','content-length':icon.length,
       'cache-control':'private, max-age=3600','x-content-type-options':'nosniff'});
-    return res.end(req.method==='HEAD' ? undefined : homeIcon);
+    return res.end(req.method==='HEAD' ? undefined : icon);
   }
   if (req.url==='/__handy/status' && req.method==='GET') {
     if (req.headers['x-preview-token']!==token) return json(res,403,{error:'Open the preview directly.'});
@@ -194,9 +197,9 @@ const server=http.createServer((req,res)=>{
       r.on('data',c=>chunks.push(c));
       r.on('end',()=>{
         let html=Buffer.concat(chunks).toString('utf8');
-        html=html.replace(/<link\b(?=[^>]*\brel=["']apple-touch-icon(?:-precomposed)?["'])[^>]*>/gi,'');
+        html=html.replace(/<link\b(?=[^>]*\brel=["'](?:apple-touch-icon(?:-precomposed)?|(?:shortcut )?icon)["'])[^>]*>/gi,'');
         html=html.replace(/<\/head>/i,
-          '<link rel="apple-touch-icon" sizes="180x180" href="'+iconPath+'"><meta name="apple-mobile-web-app-title" content="OpenResearch"></head>');
+          '<link rel="icon" type="image/png" sizes="48x48" href="'+tabIconPath+'"><link rel="apple-touch-icon" sizes="180x180" href="'+iconPath+'"><meta name="apple-mobile-web-app-title" content="OpenResearch"></head>');
         html=html.replace(/<\/body>/i,'<script defer src="/__handy/button.js"></script></body>');
         res.writeHead(200,h);res.end(html);
       });
