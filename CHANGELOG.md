@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.7
+
+- Show the microphone reported by the browser after capture starts and allow users to disable echo cancellation per browser.
+
+- Synchronize update preferences across browsers connected to the same installation. Automatic install turns daily checks on; turning daily checks off also turns automatic installs off.
+
 ## v0.1.6
 
 - Use the navy triangle on the browser sidebar’s OpenResearch menu, without changing the installed desktop app.

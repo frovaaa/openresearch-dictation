@@ -156,7 +156,27 @@
   microphoneHelp.id='or-handy-microphone-help';
   microphoneSelect.setAttribute('aria-describedby',microphoneHelp.id);
   const option=(name,id)=>{const el=document.createElement('option');el.textContent=name;el.value=id;return el;};
-  microphoneLabel.append(microphoneSelect);prefs.append(microphoneLabel,microphoneHelp);
+  microphoneLabel.append(microphoneSelect);
+  const lastMic=document.createElement('span');lastMic.className='or-handy-status';lastMic.hidden=true;
+  const audioModeLabel=document.createElement('label');audioModeLabel.className='or-handy-warm';
+  audioModeLabel.textContent='Turn off browser echo cancellation';
+  const audioMode=document.createElement('input');audioMode.type='checkbox';
+  const audioModeKey='or-dictation-no-echo-cancellation';
+  try{audioMode.checked=localStorage.getItem(audioModeKey)==='1';}catch{}
+  audioMode.addEventListener('change',()=>{try{localStorage.setItem(audioModeKey,audioMode.checked?'1':'0');}catch{}});
+  const audioModeHelp=document.createElement('span');audioModeHelp.className='or-handy-status';
+  audioModeHelp.id='or-handy-audio-mode-help';
+  audioModeHelp.textContent='Try this if starting dictation lowers or distorts your music. It may pick up more sound from speakers.';
+  audioMode.setAttribute('aria-describedby',audioModeHelp.id);
+  audioModeLabel.append(audioMode);
+  prefs.append(microphoneLabel,microphoneHelp,lastMic,audioModeLabel,audioModeHelp);
+  function showActualInput(label,settings,matches){
+    const observed=label||'Device name not reported by browser';
+    const processing=typeof settings.echoCancellation==='boolean'
+      ? ' · Echo cancellation '+(settings.echoCancellation?'on':'off') : '';
+    lastMic.textContent=(matches?'Last mic reported by browser: ':'Unexpected input reported: ')+observed+processing;
+    lastMic.hidden=false;
+  }
   async function refreshMicrophones(){
     const generation=++microphoneRefresh;
     let inputs=[];
@@ -212,36 +232,50 @@
   const updateLabel=document.createElement('label');updateLabel.className='or-handy-warm';
   updateLabel.textContent='Check for add-on updates daily';
   const autoUpdate=document.createElement('input');autoUpdate.type='checkbox';
-  const autoKey='or-dictation-check-daily', checkedKey='or-dictation-last-check';
-  try{autoUpdate.checked=localStorage.getItem(autoKey)==='1';}catch{}
-  const installLabel=document.createElement('label');installLabel.className='or-handy-warm';
-  installLabel.textContent='Install verified updates on next start';
-  const autoInstall=document.createElement('input');autoInstall.type='checkbox';autoInstall.disabled=true;
-  const installHelp=document.createElement('span');installHelp.className='or-handy-status';
-  installHelp.id='or-handy-auto-help';autoInstall.setAttribute('aria-describedby',installHelp.id);
-  installLabel.append(autoInstall);
-  updateLabel.append(autoUpdate);
+  const oldDailyKey='or-dictation-check-daily';
+  let changingUpdates=false, dailyEnabled=false, migrated=false;
+  function syncUpdatePrefs(state,force=false){
+    if(changingUpdates&&!force)return;
+    dailyEnabled=Boolean(state.dailyCheck);
+    autoUpdate.checked=dailyEnabled;
+    autoInstall.checked=Boolean(state.autoInstall);
+    autoInstall.disabled=!state.autoSupported;
+    installHelp.textContent=state.autoSupported
+      ? 'Shared across devices on this installation. Verified updates wait for the next add-on start.'
+      : 'Launch the add-on with its Start command to use automatic installation.';
+  }
+  function sendUpdatePreference(kind,on){
+    return fetch('/__handy/auto-update',{method:'POST',headers:{'X-Preview-Token':token,
+      'X-Preview-Update-Setting':kind,'X-Preview-Auto':on?'on':'off'}}).then(async r=>{
+      const d=await r.json();
+      if(!r.ok)throw Error(d.error);
+      return d;
+    });
+  }
+  async function changeUpdatePref(kind,on){
+    if(changingUpdates)return;
+    changingUpdates=true;autoUpdate.disabled=true;autoInstall.disabled=true;
+    try{
+      const d=await sendUpdatePreference(kind,on);
+      syncUpdatePrefs(d,true);
+      if(on)void checkForUpdates(true);
+    }catch(e){
+      const current=await checkHost().catch(()=>null);
+      if(current)syncUpdatePrefs(current,true);
+      else {(kind==='daily'?autoUpdate:autoInstall).checked=!on;}
+      updateStatus.textContent=e.message;
+    }finally{changingUpdates=false;autoUpdate.disabled=false;}
+  }
+  autoUpdate.addEventListener('change',()=>{void changeUpdatePref('daily',autoUpdate.checked);});
+  autoInstall.addEventListener('change',()=>{void changeUpdatePref('install',autoInstall.checked);});
   const updates=document.createElement('section');updates.className='or-handy-updates';updates.setAttribute('aria-labelledby','or-handy-updates-title');
   const updatesTitle=document.createElement('h3');updatesTitle.id='or-handy-updates-title';updatesTitle.textContent='Updates';
   const updatesHelp=document.createElement('div');updatesHelp.className='or-handy-status';
-  updatesHelp.textContent='Checks GitHub only while this browser page is open.';
+  updatesHelp.textContent='These preferences apply to every browser connected to this Mac. Daily checks run while the page is open.';
+  installLabel.append(autoInstall);
+  updateLabel.append(autoUpdate);
   updateRow.append(updateButton,releaseLink);
   updates.append(updatesTitle,updatesHelp,updateLabel,installLabel,installHelp,updateRow,updateStatus);prefs.append(updates);
-  autoInstall.addEventListener('change',async()=>{
-    autoInstall.disabled=true;
-    try{
-      const r=await fetch('/__handy/auto-update',{method:'POST',headers:{'X-Preview-Token':token,'X-Preview-Auto':autoInstall.checked?'on':'off'}});
-      const d=await r.json();if(!r.ok)throw Error(d.error);
-      autoInstall.checked=d.autoInstall;
-      installHelp.textContent=d.autoInstall?'Verified updates are downloaded when checked and applied next time the add-on starts.':'No updates will be installed automatically.';
-      if(d.autoInstall){
-        autoUpdate.checked=true;
-        try{localStorage.setItem(autoKey,'1');localStorage.removeItem(checkedKey);}catch{}
-        void checkForUpdates(true);
-      }
-    }catch(e){autoInstall.checked=!autoInstall.checked;installHelp.textContent=e.message;}
-    finally{autoInstall.disabled=false;}
-  });
   let updateAvailable=false;
   function mountUpdateBadge(){
     const badge=document.querySelector('button[aria-label="Settings"]');
@@ -252,8 +286,10 @@
     updateButton.disabled=true;
     if(manual){releaseLink.hidden=true;updateStatus.textContent='Checking GitHub…';}
     try{
-      const r=await fetch('/__handy/check-update',{method:'POST',headers:{'X-Preview-Token':token}});
+      const r=await fetch('/__handy/check-update',{method:'POST',headers:{'X-Preview-Token':token,'X-Preview-Check':manual?'manual':'daily'}});
       const result=await r.json();if(!r.ok)throw Error(result.error);
+      syncUpdatePrefs(result);
+      if(result.skipped)return;
       if(result.unavailable){
         if(manual){
           updateStatus.textContent='Installed '+result.version+'. GitHub did not return release information.';
@@ -273,23 +309,19 @@
     }catch(e){if(manual)updateStatus.textContent=e.message||'Could not check for updates.';}
     finally{updateButton.disabled=false;}
   }
-  function checkIfDue(){
-    if(!autoUpdate.checked)return;
+  async function checkIfDue(){
+    if(document.hidden)return;
     try{
-      if(Date.now()-Number(localStorage.getItem(checkedKey)||0)<86400000)return;
-      localStorage.setItem(checkedKey,String(Date.now()));
+      const state=await checkHost();
+      syncUpdatePrefs(state);
+      if(dailyEnabled)void checkForUpdates();
     }catch{}
-    void checkForUpdates();
   }
   updateButton.addEventListener('click',()=>{void checkForUpdates(true);});
-  autoUpdate.addEventListener('change',()=>{
-    try{localStorage.setItem(autoKey,autoUpdate.checked?'1':'0');if(autoUpdate.checked)localStorage.removeItem(checkedKey);}catch{}
-    checkIfDue();
-  });
-  checkIfDue();
+  void checkIfDue();
   const updateTimer=setInterval(checkIfDue,60*60*1000);
-  window.addEventListener('pagehide',()=>clearInterval(updateTimer),{once:true});
-  window.addEventListener('pageshow',e=>{if(e.persisted)checkIfDue();});
+  window.addEventListener('pagehide',e=>{if(!e.persisted)clearInterval(updateTimer);},{once:true});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)void checkIfDue();});
   async function refreshPrefs(){
     void refreshMicrophones();
     warmToggle.disabled=true;warmHelp.textContent='Checking the Mac…';
@@ -307,10 +339,7 @@
       versionInfo.hidden=!state.addonVersion;
       versionInfo.textContent=state.addonVersion?'v'+state.addonVersion:'';
       setup.hidden=state.ready;
-      autoInstall.disabled=!state.autoSupported;autoInstall.checked=Boolean(state.autoInstall);
-      installHelp.textContent=state.autoSupported
-        ? 'Verified updates wait for the next add-on start. OpenResearch itself is unchanged.'
-        : 'Launch the add-on with its Start command to use automatic installation.';
+      syncUpdatePrefs(state);
       if(!state.ready){
         instructions.textContent='Missing: '+state.missing.join(', ')+'. Run this once in Terminal on the Mac, then check again.';
         command.value=state.setupCommand;
@@ -366,7 +395,17 @@
   async function checkHost(){
     const r=await fetch('/__handy/status',{headers:{'X-Preview-Token':token},cache:'no-store'});
     if(!r.ok)throw Error('Could not check the Mac setup. Refresh this page and retry.');
-    hostSetup=await r.json();return hostSetup;
+    hostSetup=await r.json();
+    if(!migrated){
+      migrated=true;
+      try{
+        if(!hostSetup.prefsInitialized && localStorage.getItem(oldDailyKey)==='1'){
+          hostSetup={...hostSetup,...await sendUpdatePreference('migrate',true)};
+        }
+        localStorage.removeItem(oldDailyKey);
+      }catch{}
+    }
+    return hostSetup;
   }
   function showReady(){
     panel('notice');title.textContent='Handy dictation';status.textContent='Ready. Tap the mic to record.';
@@ -509,7 +548,7 @@
     }
   }
   const statusTimer=setInterval(()=>{
-    if(integrationsCard.isConnected && !document.hidden)void checkHost().then(updateModelInfo,()=>{});
+    if(integrationsCard.isConnected && !document.hidden)void checkHost().then(s=>{updateModelInfo(s);syncUpdatePrefs(s);},()=>{});
   },4000);
   window.addEventListener('pagehide',()=>clearInterval(statusTimer),{once:true});
   function mount(){
@@ -552,7 +591,20 @@
     if(!target){pending=false;status.textContent='Open an OpenResearch prompt first.';return;}
     panel('hidden');
     try{
-      stream=await navigator.mediaDevices.getUserMedia({audio:microphone?{deviceId:{exact:microphone}}:true,video:false});
+      const requestedMic=microphone;
+      const audio={};
+      if(requestedMic)audio.deviceId={exact:requestedMic};
+      if(audioMode.checked)audio.echoCancellation=false;
+      stream=await navigator.mediaDevices.getUserMedia({audio:Object.keys(audio).length?audio:true,video:false});
+      const track=stream.getAudioTracks()[0];
+      const actual=track?.getSettings?.()||{};
+      const matches=!requestedMic||!actual.deviceId||actual.deviceId===requestedMic;
+      showActualInput(track?.label,actual,matches);
+      if(!track||!matches){
+        release();pending=false;setState('idle');panel('notice');
+        status.textContent='The browser did not open the selected microphone. Check the microphone setting and try again.';
+        return;
+      }
       const mime=['audio/mp4','audio/webm;codecs=opus','audio/webm'].find(m=>MediaRecorder.isTypeSupported(m));
       recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);chunks=[];
       recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};

@@ -1,7 +1,8 @@
 import http from 'node:http';
 import { createWarmWorker } from './warm-worker.mjs';
-import { checkRelease, version as addonVersion } from './release-check.mjs';
-import { autoEnabled, pendingUpdate, setAuto, stageUpdate } from './signed-update.mjs';
+import { checkRelease, compareVersions, repository, version as addonVersion } from './release-check.mjs';
+import { pendingUpdate, stageUpdate } from './signed-update.mjs';
+import { updatePrefs,setUpdatePreference,reserveDaily,rememberRelease } from './update-preferences.mjs';
 import { readFile, mkdtemp, writeFile, rm, access, stat } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -26,14 +27,38 @@ if (remote && (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+\.ts\.net:\d{1,5}$/.test(remote.aut
     || !/^[^\s,@]+@[^\s,@]+$/.test(remote.owner))) throw Error('Invalid Tailscale access configuration');
 const publicOrigin = remote ? 'https://' + remote.authority : null;
 const updateDir=typeof process.send==='function' ? process.env.OR_UPDATE_DIR : undefined;
+// Use the original install folder on both preview ports, even after activation
+// of a side-by-side signed release.
+const prefsRoot=path.join(path.dirname(process.env.OR_SETUP_PATH ||
+  fileURLToPath(new URL('setup-handy.sh',import.meta.url))),'.local');
+const releases='https://github.com/'+repository+'/releases';
 let downloadTask;
-async function updateState(){
-  return {autoSupported:Boolean(updateDir),autoInstall:await autoEnabled(updateDir),
-    queued:updateDir?(await pendingUpdate(updateDir,addonVersion))?.version ?? null:null};
+async function choices(){
+  const x=await updatePrefs(prefsRoot,updateDir);
+  return {dailyCheck:x.daily,autoInstall:x.install,autoSupported:Boolean(updateDir),prefsInitialized:x.initialized};
 }
-async function checkAddOn(){
-  const result=await checkRelease();
-  if(!result.update||!updateDir||!await autoEnabled(updateDir))return {...result,...await updateState()};
+async function updateState(){
+  return {...await choices(),queued:updateDir?(await pendingUpdate(updateDir,addonVersion))?.version ?? null:null};
+}
+function fromCached(x){
+  const tag=x?.tag;
+  if(typeof tag!=='string'||!/^v?\d+\.\d+\.\d+$/.test(tag))return null;
+  const latest=tag.replace(/^v/,'');
+  return {version:addonVersion,latest,update:compareVersions(latest,addonVersion)>0,
+    releases,releaseUrl:releases+'/tag/'+tag};
+}
+async function checkAddOn(daily){
+  let result;
+  if(daily){
+    const {run,snapshot}=await reserveDaily(prefsRoot,updateDir);
+    if(!snapshot.daily)return {skipped:true,...await updateState()};
+    if(!run)result=fromCached(snapshot.lastRelease) || {skipped:true};
+  }
+  if(!result){
+    result=await checkRelease();
+    if(result.latest) await rememberRelease(prefsRoot,updateDir,{tag:new URL(result.releaseUrl).pathname.split('/').at(-1)});
+  }
+  if(!result.update||!updateDir||!(await choices()).autoInstall)return {...result,...await updateState()};
   const queued=(await pendingUpdate(updateDir,addonVersion))?.version;
   if(queued!==result.latest){
     try {
@@ -76,7 +101,7 @@ async function readiness() {
   const missing=[!hasHandy&&'Handy runtime',!hasModel&&'Parakeet model',!ffmpeg&&'ffmpeg'].filter(Boolean);
   return {ready:!missing.length,missing,setupCommand,ffmpeg};
 }
-async function publicStatus({ready,missing,setupCommand}) {return {ready,missing,setupCommand,addonVersion,modelLabel:'Parakeet TDT 0.6B v3 · Q8',modelState:warmWorker.state()==='loading'?'loading':occupied?'transcribing':warmWorker.state(),autoSupported:Boolean(updateDir),autoInstall:await autoEnabled(updateDir),warmAvailable:ready && await availableWarm()};}
+async function publicStatus({ready,missing,setupCommand}) {return {ready,missing,setupCommand,addonVersion,...await choices(),modelLabel:'Parakeet TDT 0.6B v3 · Q8',modelState:warmWorker.state()==='loading'?'loading':occupied?'transcribing':warmWorker.state(),warmAvailable:ready && await availableWarm()};}
 const limit = 8 * 1024 * 1024;
 let occupied = false;
 const hostOK = req => remote
@@ -102,6 +127,8 @@ function headers(req) {
   }
   delete h['x-preview-warm'];
   delete h['x-preview-auto'];
+  delete h['x-preview-check'];
+  delete h['x-preview-update-setting'];
   delete h['if-none-match'];
   delete h['if-modified-since'];
   return h;
@@ -189,16 +216,18 @@ const server=http.createServer((req,res)=>{
   if (req.url==='/__handy/check-update' && req.method==='POST') {
     if (!same(req) || req.headers['x-preview-token']!==token)
       return json(res,403,{error:'Open the preview directly.'});
-    void checkAddOn().then(result=>json(res,200,result),()=>json(res,502,{error:'Could not check GitHub.'}));
+    void checkAddOn(req.headers['x-preview-check']==='daily').then(result=>json(res,200,result),()=>json(res,502,{error:'Could not check GitHub.'}));
     return;
   }
   if (req.url==='/__handy/auto-update' && req.method==='POST') {
     if (!same(req) || req.headers['x-preview-token']!==token)
       return json(res,403,{error:'Open the preview directly.'});
-    if(!updateDir) return json(res,409,{error:'Start the add-on with its launcher to manage signed updates.'});
+    const kind=req.headers['x-preview-update-setting']||'install';
     const enabled=req.headers['x-preview-auto'];
-    if(!['on','off'].includes(enabled))return json(res,400,{error:'Invalid update preference.'});
-    void setAuto(updateDir,enabled==='on').then(updateState).then(data=>json(res,200,data),
+    if(!['daily','install','migrate'].includes(kind)||!['on','off'].includes(enabled)||
+      (kind==='migrate'&&enabled!=='on')) return json(res,400,{error:'Invalid update preference.'});
+    if(kind==='install'&&!updateDir) return json(res,409,{error:'Start the add-on with its launcher to manage signed updates.'});
+    void setUpdatePreference(prefsRoot,updateDir,kind,enabled==='on').then(updateState).then(data=>json(res,200,data),
       ()=>json(res,500,{error:'Could not save the update preference.'}));
     return;
   }

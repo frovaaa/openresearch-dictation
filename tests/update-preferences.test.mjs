@@ -1,0 +1,33 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {tmpdir} from 'node:os';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {updatePrefs,setUpdatePreference,reserveDaily} from '../update-preferences.mjs';
+
+test('preserves legacy opt-in and synchronizes preferences across listener ports',async t=>{
+  const root=await fs.mkdtemp(path.join(tmpdir(),'or-update-test-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const local=path.join(root,'updates-4793'),remote=path.join(root,'updates-4794');
+  assert.equal((await updatePrefs(root,local)).daily,false);
+  await fs.mkdir(local);await fs.mkdir(remote);
+  await fs.writeFile(path.join(local,'auto-opt-in'),'on');
+  assert.equal((await updatePrefs(root,remote)).install,true);
+  await setUpdatePreference(root,remote,'daily',false);
+  await setUpdatePreference(root,local,'migrate',true);
+  assert.equal((await updatePrefs(root,local)).daily,false);
+  await setUpdatePreference(root,local,'install',true);
+  const both=await updatePrefs(root,remote);
+  assert.equal(both.install,true);assert.equal(both.daily,true);
+  const checks=await Promise.all([reserveDaily(root,local),reserveDaily(root,remote)]);
+  assert.equal(checks.filter(x=>x.run).length,1);
+  const checksNextDay=await Promise.all([reserveDaily(root,remote,Date.now()+86_401_000),reserveDaily(root,local,Date.now()+86_401_000)]);
+  assert.equal(checksNextDay.filter(x=>x.run).length,1);
+  await setUpdatePreference(root,remote,'install',false);
+  assert.equal((await updatePrefs(root,local)).daily,true);
+  assert.equal((await updatePrefs(root,local)).install,false);
+  await setUpdatePreference(root,local,'daily',false);
+  assert.equal((await updatePrefs(root,remote)).daily,false);
+  assert.equal((await updatePrefs(root,remote)).install,false);
+  await assert.rejects(fs.access(path.join(remote,'auto-opt-in')),{code:'ENOENT'});
+});
