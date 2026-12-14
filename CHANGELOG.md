@@ -1,0 +1,11 @@
+# Changelog
+
+## v0.1.0
+
+- In-app **Check for updates** and optional daily checks with links to GitHub Releases. No automatic installation.
+- Local dictation for OpenResearch’s browser composer, with insertion at the cursor and separate finish/discard controls.
+- Optional two-minute or continuous warm mode, and a last-dictation timing breakdown.
+- A navy OpenResearch-derived Home Screen icon and instructions for optional owner-restricted private HTTPS.
+- Apple Silicon release ZIP with a setup and start script. No OpenResearch binary, model weights, recordings, local configuration or secrets are included.
+
+Early preview. The wrapper depends on the current OpenResearch browser composer. The warm worker is built for macOS 14+ and was tested on macOS 27.2.1 with OpenResearch 0.2.32, not on every earlier macOS release. The ZIP is not a signed/notarized macOS app installer. It checks the official Handy download’s signature. If macOS prevents the optional warm worker from starting, leave warm mode off and use regular dictation; do not disable macOS protections.

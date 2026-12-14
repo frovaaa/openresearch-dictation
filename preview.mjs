@@ -1,0 +1,222 @@
+import http from 'node:http';
+import { createWarmWorker } from './warm-worker.mjs';
+import { checkRelease } from './release-check.mjs';
+import { readFile, mkdtemp, writeFile, rm, access, stat } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { randomBytes } from 'node:crypto';
+import { tmpdir, homedir } from 'node:os';
+import { constants } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const run = promisify(execFile);
+const port = Number(process.env.OR_PREVIEW_PORT || 4793);
+if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("Invalid preview port");
+const iconPath='/openresearch-touch-v2.png';
+const homeIcon=await readFile(new URL('assets/openresearch-triangle-180.png',import.meta.url));
+const upstreamHost = '127.0.0.1:4792';
+// The HTTPS instance is a separate, loopback-only process behind Tailscale Serve.
+const identityFile = process.env.OR_PREVIEW_TAILSCALE_CONFIG;
+const remote = identityFile ? JSON.parse(await readFile(identityFile,'utf8')) : null;
+if (remote && (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+\.ts\.net:\d{1,5}$/.test(remote.authority)
+    || !/^[^\s,@]+@[^\s,@]+$/.test(remote.owner))) throw Error('Invalid Tailscale access configuration');
+const publicOrigin = remote ? 'https://' + remote.authority : null;
+const token = randomBytes(24).toString('hex');
+const script = (await readFile(new URL('dictation.js',import.meta.url),'utf8')).replace('__PREVIEW_TOKEN__',token);
+const handy = fileURLToPath(new URL('vendor/Handy.app/Contents/MacOS/Handy',import.meta.url));
+const model = 'handy-computer/parakeet-tdt-0.6b-v3-gguf/parakeet-tdt-0.6b-v3-Q8_0.gguf';
+const modelFile = path.join(homedir(),'Library','Application Support','com.pais.handy','models',model.split('/').at(-1));
+const warmExecutable = fileURLToPath(new URL('vendor/or-dictation-worker', import.meta.url));
+const warmWorker = createWarmWorker(warmExecutable, modelFile);
+const availableWarm = () => access(warmExecutable, constants.X_OK).then(() => true, () => false);
+let warmGeneration = 0;
+for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130]]) {
+  process.on(signal, () => { warmWorker.release({ abort: true }); process.exit(code); });
+}
+const setupFile = fileURLToPath(new URL('setup-handy.sh',import.meta.url));
+const shellQuote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+const relativeSetup = path.relative(homedir(), setupFile);
+const setupCommand = 'bash ' + (!relativeSetup.startsWith('..') && !path.isAbsolute(relativeSetup)
+  ? '"$HOME"/' + shellQuote(relativeSetup) : shellQuote(setupFile));
+async function readiness() {
+  const executable=async f=>access(f,constants.X_OK).then(()=>true,()=>false);
+  const ffmpegs=['/opt/local/bin/ffmpeg','/opt/homebrew/bin/ffmpeg','/usr/local/bin/ffmpeg'];
+  const [hasHandy,hasModel,available]=await Promise.all([
+    executable(handy),stat(modelFile).then(s=>s.isFile()&&s.size>700_000_000,()=>false),
+    Promise.all(ffmpegs.map(executable))
+  ]);
+  const ffmpeg=ffmpegs[available.indexOf(true)];
+  const missing=[!hasHandy&&'Handy runtime',!hasModel&&'Parakeet model',!ffmpeg&&'ffmpeg'].filter(Boolean);
+  return {ready:!missing.length,missing,setupCommand,ffmpeg};
+}
+async function publicStatus({ready,missing,setupCommand}) {return {ready,missing,setupCommand,warmAvailable:ready && await availableWarm()};}
+const limit = 8 * 1024 * 1024;
+let occupied = false;
+const hostOK = req => remote
+  ? req.headers.host === remote.authority && req.headers['x-forwarded-proto'] === 'https' &&
+    req.headers['tailscale-user-login'] === remote.owner
+  : ['127.0.0.1:'+port,'localhost:'+port].includes(req.headers.host);
+const same = req => req.headers.origin === (publicOrigin || 'http://' + req.headers.host);
+const crossSiteOK = req => req.headers['sec-fetch-site']!=='cross-site' ||
+  (remote && req.method==='GET' && (
+    (req.url==='/' && req.headers['sec-fetch-mode']==='navigate' && req.headers['sec-fetch-dest']==='document') ||
+    req.url===iconPath || req.url==='/apple-touch-icon.png'));
+function json(res, status, data) {
+  res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff'});
+  res.end(JSON.stringify(data));
+}
+function headers(req) {
+  const h = {...req.headers, host:upstreamHost,'accept-encoding':'identity'};
+  if (h.origin) h.origin = 'http://' + upstreamHost;
+  delete h['x-preview-token'];
+  if (remote) {
+    for (const k of Object.keys(h))
+      if (k === 'forwarded' || k.startsWith('x-forwarded-') || k.startsWith('tailscale-')) delete h[k];
+  }
+  delete h['x-preview-warm'];
+  delete h['if-none-match'];
+  delete h['if-modified-since'];
+  return h;
+}
+async function transcribe(req,res) {
+  if (req.method!=='POST' || !same(req) || req.headers['x-preview-token']!==token)
+    return json(res,403,{error:'Open the preview directly.'});
+  if (!/^(audio\/(mp4|x-m4a|webm|ogg|mpeg|wav|x-wav)|video\/(webm|mp4))(?:;|$)/i.test(req.headers['content-type']||''))
+    return json(res,415,{error:'Audio format not supported.'});
+  if (occupied) return json(res,429,{error:'Handy is finishing another recording.'});
+  if (Number(req.headers['content-length']) > limit) return json(res,413,{error:'Recording is too large.'});
+  occupied = true;
+  const generation = warmGeneration;
+  const arrived = performance.now();
+  let dir;
+  try {
+    const state=await readiness();
+    if (!state.ready) return json(res,503,{error:'Set up Handy on the host Mac first.',...await publicStatus(state)});
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > limit) { json(res,413,{error:'Recording is too large.'}); return; }
+      chunks.push(chunk);
+    }
+    if (!size) return json(res,400,{error:'No audio was recorded.'});
+    const received = performance.now();
+    dir = await mkdtemp(path.join(tmpdir(),'or-dictation-'));
+    const input=path.join(dir,'clip'), wav=path.join(dir,'clip.wav');
+    await writeFile(input,Buffer.concat(chunks),{mode:0o600});
+    await run(state.ffmpeg,['-nostdin','-v','error','-protocol_whitelist','file,pipe','-i',input,'-vn','-t','60','-ar','16000','-ac','1','-c:a','pcm_s16le',wav],{timeout:12000});
+    const start=performance.now();
+    let text, loadMs = null, backend = 'handy';
+    const warmMode=req.headers['x-preview-warm'];
+    if ((warmMode === '1' || warmMode === 'idle' || warmMode === 'always') && await availableWarm() && generation === warmGeneration) {
+      try {
+        const result = await warmWorker.transcribe(wav, warmMode === 'always' ? 'always' : 'idle');
+        text = result.text;
+        loadMs = result.loadMs;
+        backend = result.reused ? 'warm' : 'warm-start';
+      } catch {
+        backend = 'handy-fallback';
+      }
+    }
+    if (text === undefined) {
+      const {stdout}=await run(handy,['--transcribe-file',wav,'--model',model,'--json'],{timeout:60000,maxBuffer:1024*1024});
+      const raw=stdout.trim();
+      const result=JSON.parse(raw.slice(raw.indexOf('{'),raw.lastIndexOf('}')+1));
+      text=String(result.text ?? result.transcript ?? '').trim();
+    }
+    if (!text) return json(res,422,{error:'No speech detected. Try a short sentence.'});
+    const end=performance.now();
+    return json(res,200,{text,backend,seconds:Math.round((end-start)/100)/10,timing:{
+      receiveMs:Math.round(received-arrived),
+      prepareMs:Math.round(start-received),
+      transcribeMs:Math.round(end-start),
+      macMs:Math.round(end-received),
+      loadMs
+    }});
+  } catch (e) {
+    console.error('Transcription failed:',e.code || e.name);
+    if (!res.headersSent) json(res,502,{error:'Handy could not transcribe this recording.'});
+  } finally {
+    if (dir) await rm(dir,{recursive:true,force:true}).catch(()=>{});
+    occupied=false;
+  }
+}
+const server=http.createServer((req,res)=>{
+  if (!hostOK(req) || (req.headers.origin && !same(req)) || !crossSiteOK(req))
+    return json(res,403,{error:remote ? 'Open with the approved Tailscale account.' : 'This preview accepts only local requests.'});
+  if (!['GET','HEAD','OPTIONS'].includes(req.method) && !same(req))
+    return json(res,403,{error:'Same-origin request required.'});
+  if (!req.url?.startsWith('/') || req.url.startsWith('//')) return json(res,400,{error:'Invalid path.'});
+  if ((req.url===iconPath || req.url==='/apple-touch-icon.png') && ['GET','HEAD'].includes(req.method)) {
+    res.writeHead(200,{'content-type':'image/png','content-length':homeIcon.length,
+      'cache-control':'private, max-age=3600','x-content-type-options':'nosniff'});
+    return res.end(req.method==='HEAD' ? undefined : homeIcon);
+  }
+  if (req.url==='/__handy/status' && req.method==='GET') {
+    if (req.headers['x-preview-token']!==token) return json(res,403,{error:'Open the preview directly.'});
+    void readiness().then(publicStatus).then(s=>json(res,200,s),()=>json(res,500,{error:'Could not check the Mac setup.'}));
+    return;
+  }
+  if (req.url==='/__handy/check-update' && req.method==='POST') {
+    if (!same(req) || req.headers['x-preview-token']!==token)
+      return json(res,403,{error:'Open the preview directly.'});
+    void checkRelease().then(result=>json(res,200,result),()=>json(res,502,{error:'Could not check GitHub.'}));
+    return;
+  }
+  if (req.url==='/__handy/warm-mode' && req.method==='POST') {
+    if (!same(req) || req.headers['x-preview-token']!==token)
+      return json(res,403,{error:'Open the preview directly.'});
+    const mode=req.headers['x-preview-warm'];
+    if (!['off','idle','always'].includes(mode)) return json(res,400,{error:'Invalid mode.'});
+    if (mode==='off') warmGeneration++;
+    warmWorker.setMode(mode);
+    return json(res,200,{mode});
+  }
+  if (req.url==='/__handy/release' && req.method==='POST') {
+    if (!same(req) || req.headers['x-preview-token']!==token)
+      return json(res,403,{error:'Open the preview directly.'});
+    warmGeneration++;
+    warmWorker.release();
+    return json(res,200,{released:true});
+  }
+  if (req.url==='/__handy/transcribe') return void transcribe(req,res);
+  if (req.url==='/__handy/button.js' && req.method==='GET') {
+    res.writeHead(200,{'content-type':'text/javascript; charset=utf-8','cache-control':'no-store'});
+    return res.end(script);
+  }
+  const p=http.request({hostname:'127.0.0.1',port:4792,path:req.url,method:req.method,headers:headers(req)},r=>{
+    const h={...r.headers};
+    if (req.method==='GET' && r.statusCode===200 && /^text\/html/i.test(h['content-type']||'')) {
+      delete h['content-length']; delete h.etag; delete h['transfer-encoding'];
+      h['cache-control']='no-store';
+      const chunks=[];
+      r.on('data',c=>chunks.push(c));
+      r.on('end',()=>{
+        let html=Buffer.concat(chunks).toString('utf8');
+        html=html.replace(/<link\b(?=[^>]*\brel=["']apple-touch-icon(?:-precomposed)?["'])[^>]*>/gi,'');
+        html=html.replace(/<\/head>/i,
+          '<link rel="apple-touch-icon" sizes="180x180" href="'+iconPath+'"><meta name="apple-mobile-web-app-title" content="OpenResearch"></head>');
+        html=html.replace(/<\/body>/i,'<script defer src="/__handy/button.js"></script></body>');
+        res.writeHead(200,h);res.end(html);
+      });
+    } else { res.writeHead(r.statusCode,h);r.pipe(res); }
+  });
+  p.on('error',()=>{if(!res.headersSent)json(res,502,{error:'OpenResearch is not running on the Mac.'});else res.destroy();});
+  req.pipe(p);
+});
+server.on('upgrade',(req,socket,head)=>{
+  if(!hostOK(req)||!same(req)||!req.url?.startsWith('/')||req.url.startsWith('//')) return socket.destroy();
+  const p=http.request({hostname:'127.0.0.1',port:4792,path:req.url,method:req.method,headers:headers(req)});
+  p.on('upgrade',(r,up,first)=>{
+    socket.write('HTTP/1.1 101 Switching Protocols\r\n'+r.rawHeaders.map((v,i,a)=>i%2?'':v+': '+a[i+1]+'\r\n').join('')+'\r\n');
+    if(first.length)socket.write(first);if(head.length)up.write(head);
+    up.on('error',()=>socket.destroy());socket.on('error',()=>up.destroy());
+    socket.on('close',()=>up.destroy());up.on('close',()=>socket.destroy());
+    socket.pipe(up).pipe(socket);
+  });
+  p.on('response',r=>{r.resume();socket.end('HTTP/1.1 '+r.statusCode+' Rejected\r\nConnection: close\r\n\r\n');});
+  p.on('error',()=>socket.destroy());p.end();
+});
+server.requestTimeout=35000;
+server.listen(port,'127.0.0.1',()=>console.log('OpenResearch Handy preview at http://127.0.0.1:'+port));
