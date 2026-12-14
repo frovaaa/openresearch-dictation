@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.11
+
+- Discover updates through the public GitHub Releases page when the GitHub API is blocked or rate limited. Downloads still require a valid signature and checksum.
+- Show both error statuses when neither endpoint is reachable.
+
 ## v0.1.10
 
 - Separate the GitHub release link from downloading and verifying an update.
