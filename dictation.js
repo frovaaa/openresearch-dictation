@@ -94,6 +94,9 @@
     .or-handy-integration .or-handy-setup-actions { margin-top:8px; }
     .or-handy-integration .or-handy-action { border:1px solid var(--border,#aaa);
       background:var(--background,transparent); min-height:32px; text-decoration:none; }
+    .or-handy-updates .or-handy-setup-actions > .or-handy-action:not([hidden]) {
+      display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box;
+      max-width:100%; line-height:1.25; text-align:center; white-space:normal; }
     .or-handy-integration .or-handy-action:hover { background:var(--accent,rgba(128,128,128,.13)); }
     @media (pointer:coarse) { .or-handy-integration .or-handy-action { min-height:44px; } }
   `;

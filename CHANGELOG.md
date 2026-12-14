@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.13
+
+- Align and center the GitHub link with the other update controls on mobile. No launcher changes.
+
 ## v0.1.12
 
 - On iPhone, tap Side chat to reopen a saved side chat; use the plus button in the picker to start a new one.
