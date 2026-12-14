@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.9
+
+- Add a microphone to each side-chat composer, alongside the mic in the main chat.
+- Insert dictation only into the originating draft, with a copyable transcript if that chat closes or changes during the request.
+
 ## v0.1.8
 
 - Restore the Dictation settings card and composer controls after a UI initialization regression in v0.1.7.
