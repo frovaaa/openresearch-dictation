@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.4
+
+- Put the installed version next to the Dictation add-on title and match the native Integrations heading and description spacing.
+
 ## v0.1.3
 
 - Optional signed add-on updates, installed on the next add-on start rather than during use.

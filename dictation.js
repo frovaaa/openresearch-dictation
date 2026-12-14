@@ -67,7 +67,13 @@
       background:var(--background,transparent); border:1px solid var(--border,#aaa); border-radius:7px; font-size:16px; }
     @media (pointer:coarse) { .or-handy-warm select { min-height:44px; } }
     .or-handy-pref { display:grid; gap:2px; }
-    .or-handy-integration { margin-bottom:24px; }
+    .settings-view .or-handy-integration { margin-bottom:24px; }
+    .settings-view .or-handy-integration > h2 { margin:0 0 6px; font-size:20px; line-height:28px; }
+    .settings-view .or-handy-integration > .or-handy-integration-desc {
+      margin:4px 0 12px; font-size:14px; line-height:20px; color:var(--text,inherit); }
+    .or-handy-version { display:inline-block; vertical-align:middle; margin-inline-start:8px;
+      border:1px solid var(--border,#ddd); border-radius:999px; padding:0 7px;
+      color:var(--subtext,#737373); line-height:18px; font-size:11px; font-weight:500; }
     .or-handy-integration-card { border:1px solid var(--border,#ddd);
       border-radius:10px; padding:10px 16px 14px; }
     .or-handy-integration .or-handy-setup-actions { margin-top:8px; }
@@ -123,10 +129,10 @@
   const recheck=setupButton('Check again');
   setupActions.append(copy,recheck);setup.append(instructions,command,setupActions,setupMessage);
   const prefs=document.createElement('div');prefs.className='or-handy-pref';prefs.hidden=true;
-  const versionInfo=document.createElement('div');versionInfo.className='or-handy-status';
+  const versionInfo=document.createElement('span');versionInfo.className='or-handy-version';versionInfo.hidden=true;
   const modelInfo=document.createElement('div');modelInfo.className='or-handy-status';
   modelInfo.textContent='Checking speech model…';
-  prefs.append(versionInfo,modelInfo,setup);
+  prefs.append(modelInfo,setup);
   function updateModelInfo(state){
     const labels={'not-loaded':'Not loaded',loading:'Loading',warm:'Warm',transcribing:'Transcribing'};
     const text=(state.modelLabel||'Parakeet TDT 0.6B v3')+' · '+(!state.ready?'Setup needed':labels[state.modelState]||'Ready');
@@ -243,7 +249,8 @@
       const state=await checkHost();
       const {warmAvailable}=state;
       updateModelInfo(state);
-      versionInfo.textContent=state.addonVersion?'Add-on v'+state.addonVersion:'';
+      versionInfo.hidden=!state.addonVersion;
+      versionInfo.textContent=state.addonVersion?'v'+state.addonVersion:'';
       setup.hidden=state.ready;
       autoInstall.disabled=!state.autoSupported;autoInstall.checked=Boolean(state.autoInstall);
       installHelp.textContent=state.autoSupported
@@ -425,9 +432,9 @@
   }
   const integrationsCard=document.createElement('section');
   integrationsCard.className='or-handy-integration settings-stack-section';integrationsCard.id='dictation-addon';
-  const integrationsTitle=document.createElement('h2');integrationsTitle.textContent='Dictation add-on';
+  const integrationsTitle=document.createElement('h2');integrationsTitle.textContent='Dictation add-on';integrationsTitle.append(versionInfo);
   const integrationsDesc=document.createElement('p');
-  integrationsDesc.className='or-handy-status';
+  integrationsDesc.className='or-handy-integration-desc';
   integrationsDesc.textContent='Local speech-to-text for the browser. These settings are separate from OpenResearch app updates.';
   const integrationsBody=document.createElement('div');integrationsBody.className='or-handy-integration-card';
   integrationsCard.append(integrationsTitle,integrationsDesc,integrationsBody);

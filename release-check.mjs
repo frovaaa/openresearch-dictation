@@ -20,7 +20,7 @@ function normalize(raw) {
 
 async function discover() {
   try {
-    const r=await fetch('https://api.github.com/'+endpoint,{redirect:'error',signal:AbortSignal.timeout(4500),headers:{Accept:'application/vnd.github+json','User-Agent':'OpenResearch-Dictation'}});
+    const r=await fetch('https://api.github.com/'+endpoint,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(4500),headers:{Accept:'application/vnd.github+json','User-Agent':'OpenResearch-Dictation'}});
     if(r.ok){const outcome=normalize(await r.json());if(outcome)return outcome;}
   } catch {}
   return {version,releases,unavailable:true};
